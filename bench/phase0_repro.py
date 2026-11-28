@@ -13,6 +13,7 @@ import platform
 import threading
 import time
 from datetime import datetime, timezone
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Callable, Dict, List
 
@@ -20,7 +21,7 @@ from fastapi import BackgroundTasks, FastAPI
 from mangum import Mangum
 
 ROOT = Path(__file__).resolve().parents[1]
-RESULTS_PATH = ROOT / "bench" / "phase0_results.json"
+RESULTS_PATH = ROOT / "docs" / "evidence" / "phase0-local.json"
 
 BLOG = "https://aws.amazon.com/blogs/compute/running-code-after-returning-a-response-from-an-aws-lambda-function/"
 EXT_API = "https://docs.aws.amazon.com/lambda/latest/dg/runtimes-extensions-api.html"
@@ -231,6 +232,11 @@ def run_all() -> Dict[str, Any]:
     return {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "python": platform.python_version(),
+        "versions": {
+            "fastapi": version("fastapi"),
+            "starlette": version("starlette"),
+            "mangum": version("mangum"),
+        },
         "aws_measured": False,
         "results": results,
         "rows": build_rows(results),
@@ -239,6 +245,7 @@ def run_all() -> Dict[str, Any]:
 
 def main() -> None:
     payload = run_all()
+    RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
     RESULTS_PATH.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"wrote {RESULTS_PATH.relative_to(ROOT)} (python {payload['python']}, AWS measured: False)")
     for row in payload["rows"]:

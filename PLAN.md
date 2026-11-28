@@ -11,12 +11,14 @@ Status: **done locally; stopped before Phase 1**.
 
 ### Measured table (local fake only)
 
-| Pattern | Real Lambda (measured) | Local fake (measured) | Raw evidence |
+| Pattern | Real Lambda (measured) | local fake (models freeze by design; not evidence of Lambda behaviour) | Raw evidence |
 | --- | --- | --- | --- |
-| Plain handler: `threading.Thread(...).start()` | not measured on AWS | delayed until next invocation (thaw) | `bench/phase0_results.json`: `done_before_return=false`, `done_after_thaw=true`, ~0.06 ms |
+| Plain handler: `threading.Thread(...).start()` | not measured on AWS | delayed until next invocation (thaw) | `docs/evidence/phase0-local.json`: `done_before_return=false`, `done_after_thaw=true`, ~0.06 ms |
 | Mangum + FastAPI: `asyncio.create_task()` fire-and-forget | not measured on AWS | lost (never completed) | `done_before_return=false`, `done_after_wait=false`, ~1.96 ms |
 | Mangum + FastAPI: Starlette `BackgroundTasks.add_task()` | not measured on AWS | runs before response returned (adds latency) | `done_before_return=true`, ~31.51 ms for a 30 ms sleep |
 | Mangum + FastAPI: daemon thread | not measured on AWS | delayed until next invocation (thaw) | `done_before_return=false`, `done_after_thaw=true`, ~0.54 ms |
+
+Exact reproducer versions recorded in `docs/evidence/phase0-local.json`: **Python 3.12.16, FastAPI 0.165.0, Starlette 1.10.0, Mangum 0.22.0**.
 
 The local fake models "freeze" with a `threading.Event` gate; it is not a real Lambda. A real-AWS run needs the user's go-ahead and AWS profile. All real-Lambda cells are therefore `not measured on AWS`.
 
@@ -56,30 +58,41 @@ Non-obvious choices, in maintainer-sized words:
 - Init-time registration: the API only accepts registration during `Extension init`; later use is a loud `RuntimeError`, not a silent no-op.
 - `contextvars.copy_context()` at `defer()` time: a tenant id set before `defer()` is the one the job sees, even if the handler changes it later.
 
-## Pre-Phase-2 verification (28 Nov 2026)
+## Phase 1.5 — harden the core (28 Nov 2026)
 
-- Python 3.12.16 installed with `uv 0.13.7`; all tests re-run on 3.12. CI matrix added for **3.10, 3.11, 3.12, 3.13** in `.github/workflows/ci.yml`.
-- `pytest --collect-only -q`: 10 tests before the added cases.
-- Raising handler now seals and drains before re-raising. Extension releases within 50 ms in the fake; empty and unwrapped invocations release immediately.
-- Back-to-back invocations cannot cross-release. Extension drain is keyed on the INVOKE event's `requestId`; its `deadlineMs` is authoritative for deadline drops.
-- Loop-bound client failure is tested; documented fix is to construct the client inside the deferred coroutine.
-- Real AWS not run: the profile was written literally as `<profile-name>` and `aws` is not installed. Budget cap ($1), region (ap-southeast-1), 200-invocation cap, Python 3.12, request-ID logging, and `sam delete` remain **not measured on AWS**. No deploy was attempted, so there is no `sam delete` output to show.
+- Python 3.12.16 installed with `uv 0.13.7`; `requires-python = ">=3.10"` confirmed. CI matrix added for **3.10, 3.11, 3.12, 3.13** in `.github/workflows/ci.yml`.
+- `pytest --collect-only -q` printed in the phase report; 38 tests after hardening.
+- Raising handler seals and drains; extension calls `/event/next` within **50 ms after the drain completes** (`tests/integration/test_release_timing.py`).
+- Empty and unwrapped invocations release immediately. Back-to-back invocations cannot cross-release; the INVOKE event request ID is asserted equal to `context.aws_request_id`, and `deadlineMs` is authoritative.
+- Registration failure with `AWS_LAMBDA_RUNTIME_API` set now raises a clear init-time `RuntimeError` (`tests/unit/test_registration.py`).
+- Loop-bound client failure is tested; documented fix is to construct the client inside the deferred coroutine or pass a factory.
+- Local Phase 0 column renamed exactly to **local fake (models freeze by design; not evidence of Lambda behaviour)**. Exact versions: FastAPI 0.165.0, Starlette 1.10.0, Mangum 0.22.0.
+- Real AWS not run: profile was the literal `<AWS_PROFILE>` and `aws` is not installed. Budget ($1), region (ap-southeast-1), 200 invocations, Python 3.12, request-ID logging, p50/p95, `PostRuntimeExtensionsDuration`, and `sam delete` remain **not measured on AWS**. No deploy was attempted, so there is no `sam delete` output to show.
 
 ## Phase 2 — FastAPI/Mangum adapter + checker (implemented)
 
 - `src/lambda_afterwork/adapters/fastapi.py`: `Afterwork` dependency and `wrap(Mangum(app), app)`. The adapter does not import FastAPI; the core remains stdlib-only.
 - `src/lambda_afterwork/checker/`: AST CLI (`lambda-afterwork check`), JSON output, exit codes, `--glob`, `# afterwork: ignore[AW001]`/`[ALL]` suppressions, and flake8 entry point `AW`.
-- Rules AW001–AW004 implemented with docs pages and Phase 0-consistent wording. AW003 says the measured local outcome was **added latency**, not dropped work.
+- Rules AW001–AW004 implemented with docs pages. AW003 message is exactly: **“BackgroundTasks run before the Lambda response is returned; this adds latency, it does not defer work.”** Each rule has positive, negative, and false-positive/suppression tests.
 - `.pre-commit-hooks.yaml` added. No ruff-plugin claim is made.
 - Docs scaffold added (`mkdocs.yml`, quickstart, how-it-works with sequence diagram, caveats, rules, FAQ).
 
 ## Verification totals
 
-- `pytest`: **31 passed** on Python 3.12.16.
-- Coverage on `lambda_afterwork/`: **92%** (target ≥90%).
+- `pytest`: **38 passed** on Python 3.12.16.
+- Coverage on `lambda_afterwork/`: **93%** (target ≥90%).
 - `ruff check src tests`: all checks passed.
 - `mypy --strict src/lambda_afterwork`: no issues in 11 source files.
 - Fake Lambda tests cover invoke/response/freeze/deadline, 1,000 tenant-isolation invocations, extension timing, back-to-back release, raising handlers, loop-bound coroutines, and Mangum + FastAPI end-to-end.
+
+## Phase 3 — release prep (Checkpoint A)
+
+- MkDocs site builds with `mkdocs build --strict`; docs include quickstart, how-it-works, caveats, FAQ, and AW001–AW004 pages.
+- `examples/` contains two generic SAM templates (plain handler and FastAPI/Mangum) with no secrets, account IDs, or real client data. They were **not deployed**.
+- `bench/README.md` records that no real AWS latency numbers exist; `bench/phase0_results.json` was replaced by labelled local evidence in `docs/evidence/phase0-local.json`.
+- `launch/` contains write-only release notes, blog draft, social drafts, and checkpoint checklists. Nothing has been posted or published.
+- Blog draft leads with local measured facts only. It does **not** claim the N → N+1 cross-invocation finding, p50/p95, or `PostRuntimeExtensionsDuration` because no AWS run occurred.
+- Checkpoint A repo content is ready; the visibility-change phrase `make it public` has not been given.
 
 ## GitHub setup (28 Nov 2026)
 
@@ -99,8 +112,8 @@ Non-obvious choices, in maintainer-sized words:
 
 ## Phase status (5 lines)
 
-- done: Python 3.12 via uv, CI matrix 3.10–3.13, four requested test groups, Phase 2 adapter + AW001–AW004 checker; 31 tests, 92% coverage
-- next: Checkpoint A (README, Phase 0 table, full-history gitleaks, no-client-name grep), then release only after approval
-- risks: no AWS run (literal `<profile-name>`, no `aws` CLI); streaming/SnapStart unmeasured
-- open questions: provide a real AWS profile for an optional measured run? approve profile-preview push or repo visibility change?
+- done: Phase 1.5 hardening, Phase 2 adapter + AW001–AW004 checker, Phase 3 docs/examples/write-only launch kit; 38 tests, 93% coverage
+- next: Checkpoint A verification output, then stop for the exact `make it public` approval before any visibility change
+- risks: no AWS run (literal `<AWS_PROFILE>`, no `aws` CLI); streaming/SnapStart unmeasured
+- open questions: provide a real AWS profile for an optional measured run? approve public visibility or TestPyPI publish?
 - cost spent: $0.00 (pip/uv packages free; no AWS calls)

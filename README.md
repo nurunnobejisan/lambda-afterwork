@@ -2,13 +2,13 @@
 
 **Run work after the Lambda response is returned — and flag the patterns that silently lose it.**
 
-> Phase 0 status (28 Nov 2026): local measurements only. No AWS run was performed — the profile was given as the literal placeholder `<profile-name>` and the AWS CLI is unavailable here — so every real-Lambda cell below says **not measured on AWS**. Published AWS/docs links are cited as sources, not as our measurements.
+> Phase 0 status (28 Nov 2026): local measurements only. No AWS run was performed — the profile was the literal placeholder `<AWS_PROFILE>` and the AWS CLI is unavailable here — so every real-Lambda cell below says **not measured on AWS**. Published AWS/docs links are cited as sources, not as our measurements.
 
 ## Why
 
-Local fake measurements from `bench/phase0_repro.py` (Python 3.9.6, FastAPI 0.128.8, Mangum):
+Local fake measurements from `bench/phase0_repro.py`, regenerated on **Python 3.12.16, FastAPI 0.165.0, Starlette 1.10.0, Mangum 0.22.0**. Raw evidence: `docs/evidence/phase0-local.json`.
 
-| Pattern | Real Lambda (measured) | Local fake (measured) | Evidence |
+| Pattern | Real Lambda (measured) | local fake (models freeze by design; not evidence of Lambda behaviour) | Evidence |
 | --- | --- | --- | --- |
 | Plain handler: `threading.Thread(...).start()` | not measured on AWS | delayed until next invocation (thaw) | reproducer; AWS blog documents the freeze |
 | Mangum + FastAPI: `asyncio.create_task()` fire-and-forget | not measured on AWS | lost (never completed) | reproducer; Python RIC issue #113 |
@@ -46,6 +46,10 @@ Gap re-check on 28 Nov 2026: PyPI name `lambda-afterwork` returned 404; `nurunno
 ## Install
 
 Not published yet. Publishing to TestPyPI/PyPI needs explicit approval (Checkpoint B). For local development, run from a checkout with `src` on `PYTHONPATH`.
+
+## Examples
+
+Generic SAM templates for a plain handler and a FastAPI/Mangum handler are in [`examples/`](examples/README.md). They have not been deployed; no AWS profile was supplied and no AWS calls were made.
 
 ## Usage
 
@@ -111,6 +115,7 @@ One-line rationale: the AWS blog's internal-extension pattern keeps a single dep
 - `deadline_margin_ms` defaults to 500. On Lambda the INVOKE event's `deadlineMs` is authoritative; at or below the margin, remaining jobs are not started and go to `on_dropped(job, reason)` (default: structured ERROR log). Nothing is swallowed silently.
 - Exceptions from jobs go to `on_error(job, exc)` (default: ERROR log with traceback) and never affect the already-sent response.
 - A handler that raises still seals its queue and drains it before the error propagates; an unwrapped or empty invocation releases the environment immediately.
+- Registration failure during Init raises a clear `RuntimeError` instead of a silent no-op (`tests/unit/test_registration.py`).
 - Deferred coroutines run in a fresh `asyncio.run()` loop inside the extension thread. Reusing a client bound to the request loop fails; create the client inside the deferred coroutine instead (tested in `tests/unit/test_loop_bound.py`).
 - FIFO per invocation. No retries. Durable work belongs in SQS/EventBridge; this library is best-effort only.
 - The queue registry is cleared after each drain. Only the queue registry holds shared mutable state.
@@ -127,7 +132,7 @@ Exit codes: `0` clean, `1` findings, `2` usage error. Suppress a reviewed line w
 
 - **AW001** — fire-and-forget `create_task`/`ensure_future`/`loop.create_task` (lost in the local fake).
 - **AW002** — `threading.Thread(...).start()` in a handler path (froze until next invocation in the local fake).
-- **AW003** — `BackgroundTasks.add_task()` (ran **before** the response and added latency in the local fake; not “dropped”).
+- **AW003** — “BackgroundTasks run before the Lambda response is returned; this adds latency, it does not defer work.”
 - **AW004** — executor `submit()` without waiting for the result.
 
 Ruff has no third-party plugin system, so this project does **not** claim a ruff rule. The same checks ship as a flake8 plugin under entry point `AW` and as a pre-commit hook. Rule pages: [AW001](docs/rules/aw001.md), [AW002](docs/rules/aw002.md), [AW003](docs/rules/aw003.md), [AW004](docs/rules/aw004.md).
