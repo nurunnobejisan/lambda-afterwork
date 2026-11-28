@@ -29,17 +29,7 @@ async def route(bg: BackgroundTasks):
     return {"ok": True}
 """
 
-
-def test_all_four_rules_are_detected() -> None:
-    findings = check_source(SOURCE, "app.py")
-    assert {finding.code for finding in findings} == {"AW001", "AW002", "AW003", "AW004"}
-    assert MESSAGES["AW003"] in [finding.message for finding in findings][0:4] or any(
-        "added latency" in finding.message for finding in findings
-    )
-
-
-def test_awaited_task_is_not_flagged() -> None:
-    source = """\
+AW001_NEGATIVE = """\
 import asyncio
 from mangum import Mangum
 
@@ -52,11 +42,33 @@ def lambda_handler(event, context):
         await task
     return asyncio.run(run())
 """
-    assert [finding.code for finding in check_source(source, "app.py")] == []
 
+AW002_NEGATIVE = """\
+import threading
+from mangum import Mangum
 
-def test_waited_executor_result_is_not_flagged() -> None:
-    source = """\
+def work():
+    return None
+
+def handler(event, context):
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join()
+    return {"ok": True}
+"""
+
+AW003_NEGATIVE = """\
+from mangum import Mangum
+
+def work():
+    return None
+
+def handler(event, context):
+    queue.add_task(work)
+    return {"ok": True}
+"""
+
+AW004_NEGATIVE = """\
 from concurrent.futures import ThreadPoolExecutor
 from mangum import Mangum
 
@@ -68,24 +80,77 @@ def handler(event, context):
     future = executor.submit(work)
     return future.result()
 """
-    assert [finding.code for finding in check_source(source, "app.py")] == []
 
 
-def test_inline_and_previous_line_suppressions() -> None:
+def _codes(source: str) -> list[str]:
+    return [finding.code for finding in check_source(source, "app.py")]
+
+
+def test_aw003_message_matches_required_wording() -> None:
+    assert MESSAGES["AW003"] == (
+        "BackgroundTasks run before the Lambda response is returned; "
+        "this adds latency, it does not defer work."
+    )
+
+
+def test_all_four_rules_positive() -> None:
+    findings = check_source(SOURCE, "app.py")
+    assert {finding.code for finding in findings} == {"AW001", "AW002", "AW003", "AW004"}
+    assert MESSAGES["AW003"] in [finding.message for finding in findings]
+
+
+def test_aw001_negative() -> None:
+    assert _codes(AW001_NEGATIVE) == []
+
+
+def test_aw001_false_positive_suppressed() -> None:
+    source = AW001_NEGATIVE.replace(
+        "        task = asyncio.create_task(work())",
+        "        task = asyncio.create_task(work())  # afterwork: ignore[AW001]",
+    )
+    assert _codes(source) == []
+
+
+def test_aw002_negative() -> None:
+    assert _codes(AW002_NEGATIVE) == []
+
+
+def test_aw002_false_positive_suppressed() -> None:
+    source = AW002_NEGATIVE.replace(
+        "    thread.start()", "    thread.start()  # afterwork: ignore[AW002]"
+    )
+    assert _codes(source) == []
+
+
+def test_aw003_negative() -> None:
+    assert _codes(AW003_NEGATIVE) == []
+
+
+def test_aw003_false_positive_suppressed() -> None:
     source = """\
-import asyncio
+from fastapi import BackgroundTasks
 from mangum import Mangum
 
-async def work():
+def work():
     return None
 
-def handler(event, context):
-    asyncio.create_task(work())  # afterwork: ignore[AW001]
-    # afterwork: ignore[AW002]
-    threading.Thread(target=work).start()
+def handler(event, background_tasks: BackgroundTasks):
+    background_tasks.add_task(work)  # afterwork: ignore[AW003]
     return {"ok": True}
-"""  # noqa: F821
-    assert [finding.code for finding in check_source(source, "app.py")] == []
+"""
+    assert _codes(source) == []
+
+
+def test_aw004_negative() -> None:
+    assert _codes(AW004_NEGATIVE) == []
+
+
+def test_aw004_false_positive_suppressed() -> None:
+    source = AW004_NEGATIVE.replace(
+        "    future = executor.submit(work)",
+        "    future = executor.submit(work)  # afterwork: ignore[AW004]",
+    )
+    assert _codes(source) == []
 
 
 def test_non_lambda_module_is_skipped() -> None:
@@ -111,9 +176,8 @@ async def work():
 def ordinary_function():
     asyncio.create_task(work())
 """
-    assert [finding.code for finding in check_source(source, "src/todos.py", ["src/*.py"])] == [
-        "AW001"
-    ]
+    findings = check_source(source, "src/todos.py", ["src/*.py"])
+    assert [finding.code for finding in findings] == ["AW001"]
 
 
 def test_cli_json_and_exit_codes(tmp_path, capsys) -> None:
@@ -146,11 +210,10 @@ def test_flake8_plugin_reads_file_when_lines_are_missing(tmp_path) -> None:
     path.write_text(SOURCE, encoding="utf-8")
     checker = AWChecker(ast.parse(SOURCE), str(path), None)
     messages = [message for _, _, message, _ in checker.run()]
-    assert any("thread froze until the next invocation" in message for message in messages)
+    assert MESSAGES["AW002"] in messages
 
 
 def test_flake8_plugin_yields_findings() -> None:
     checker = AWChecker(ast.parse(SOURCE), "app.py", SOURCE.splitlines(keepends=True))
     messages = [message for _, _, message, _ in checker.run()]
-    assert any("thread froze until the next invocation" in message for message in messages)
-    assert any("added latency" in message for message in messages)
+    assert MESSAGES["AW003"] in messages

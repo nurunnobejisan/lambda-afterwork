@@ -16,8 +16,8 @@ MESSAGES: Dict[str, str] = {
         "(daemon=True makes it worse); use defer() or SQS"
     ),
     "AW003": (
-        "BackgroundTasks.add_task() ran before the response in the local fake "
-        "and added latency; use defer() for best-effort work"
+        "BackgroundTasks run before the Lambda response is returned; "
+        "this adds latency, it does not defer work."
     ),
     "AW004": (
         "executor.submit() result was not waited for; work may be frozen or "
@@ -122,6 +122,7 @@ class _ScopeChecker:
         self.waited: Set[str] = set()
         self.assigned: Set[str] = set()
         self.thread_vars: Set[str] = set()
+        self.joined_thread_vars: Set[str] = set()
         self.executor_vars: Set[str] = set()
         self._collect_evidence()
 
@@ -150,6 +151,8 @@ class _ScopeChecker:
                     node.func.value, ast.Name
                 ):
                     self.waited.add(node.func.value.id)
+                if node.func.attr == "join" and isinstance(node.func.value, ast.Name):
+                    self.joined_thread_vars.add(node.func.value.id)
 
     def _unobserved(self, call: ast.Call, code: str) -> bool:
         parent = self.parents.get(call)
@@ -179,7 +182,9 @@ class _ScopeChecker:
         if isinstance(call.func, ast.Attribute) and call.func.attr == "start":
             value = call.func.value
             is_thread_start = (isinstance(value, ast.Call) and _is_thread_call(value)) or (
-                isinstance(value, ast.Name) and value.id in self.thread_vars
+                isinstance(value, ast.Name)
+                and value.id in self.thread_vars
+                and value.id not in self.joined_thread_vars
             )
         if is_thread_start:
             return "AW002"

@@ -114,5 +114,11 @@ def start_default() -> Optional[Extension]:
     """Start the singleton extension when imported inside a Lambda init phase."""
     global _default_extension
     if _default_extension is None and os.environ.get("AWS_LAMBDA_RUNTIME_API"):
-        _default_extension = Extension().start()
+        try:
+            _default_extension = Extension().start()
+        except Exception as exc:
+            raise RuntimeError(
+                "lambda-afterwork could not register its internal extension during Lambda Init. "
+                "Registration is only accepted during Init; check AWS_LAMBDA_RUNTIME_API access."
+            ) from exc
     return _default_extension

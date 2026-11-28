@@ -21,6 +21,7 @@ class FakeLambdaState:
         self.extension_done = False
         self.responses: Dict[str, Any] = {}
         self.extension_next_calls: list[float] = []
+        self.extension_events: list[Dict[str, Any]] = []
         self.stopped = False
 
     def invoke(self, request_id: str, payload: Any, deadline_ms: int, timeout: float = 5.0) -> None:
@@ -58,6 +59,7 @@ class FakeLambdaState:
                 "extension_done": self.extension_done,
                 "responses": dict(self.responses),
                 "extension_next_calls": list(self.extension_next_calls),
+                "extension_events": [dict(event) for event in self.extension_events],
             }
 
 
@@ -99,13 +101,15 @@ class Handler(BaseHTTPRequestHandler):
     def _extension_payload(self) -> Dict[str, Any]:
         current = self.state.current
         assert current is not None
-        return {
+        payload: Dict[str, Any] = {
             "eventType": "INVOKE",
             "requestId": current["request_id"],
             "deadlineMs": current["deadline_ms"],
             "invokedFunctionArn": "arn:aws:lambda:fake:000000000000:function:fake",
             "tracing": {"type": "X-Amzn-Trace-Id", "value": "Root=fake"},
         }
+        self.state.extension_events.append(payload)
+        return payload
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
