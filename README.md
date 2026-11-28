@@ -1,19 +1,28 @@
 # lambda-afterwork
 
-**Run work after the Lambda response is returned — and flag the patterns that silently lose it.**
+**Problem:** work deferred after an AWS Lambda response is silently frozen or lost; Mangum/FastAPI apps make this easy to get wrong.
 
-> Phase 0 status (28 Nov 2026): local measurements only. No AWS run was performed — the profile was the literal placeholder `<AWS_PROFILE>` and the AWS CLI is unavailable here — so every real-Lambda cell below says **not measured on AWS**. Published AWS/docs links are cited as sources, not as our measurements.
+**Quickstart:**
+```bash
+git clone https://github.com/nurunnobejisan/lambda-afterwork.git && cd lambda-afterwork
+uv venv --python 3.12 .venv && uv pip install -e ".[dev]"
+uv run pytest -q
+```
+
+**Example result:** the local fake reproducer shows fire-and-forget tasks being lost; **AWS benchmark: coming in v0.1**.
 
 ## Why
 
+AWS benchmark: coming in v0.1. The table below is local-only: models freeze by design and are not evidence of Lambda behaviour. Published AWS/docs links are cited as sources, not as our measurements.
+
 Local fake measurements from `bench/phase0_repro.py`, regenerated on **Python 3.12.16, FastAPI 0.165.0, Starlette 1.10.0, Mangum 0.22.0**. Raw evidence: `docs/evidence/phase0-local.json`.
 
-| Pattern | Real Lambda (measured) | local fake (models freeze by design; not evidence of Lambda behaviour) | Evidence |
+| Pattern | AWS benchmark | local fake (models freeze by design; not evidence of Lambda behaviour) | Evidence |
 | --- | --- | --- | --- |
-| Plain handler: `threading.Thread(...).start()` | not measured on AWS | delayed until next invocation (thaw) | reproducer; AWS blog documents the freeze |
-| Mangum + FastAPI: `asyncio.create_task()` fire-and-forget | not measured on AWS | lost (never completed) | reproducer; Python RIC issue #113 |
-| Mangum + FastAPI: Starlette `BackgroundTasks.add_task()` | not measured on AWS | runs before response returned (adds latency) | reproducer; FastAPI discussion #7714 |
-| Mangum + FastAPI: daemon thread | not measured on AWS | delayed until next invocation (thaw) | reproducer; AWS blog documents the freeze |
+| Plain handler: `threading.Thread(...).start()` | coming in v0.1 | delayed until next invocation (thaw) | reproducer; AWS blog documents the freeze |
+| Mangum + FastAPI: `asyncio.create_task()` fire-and-forget | coming in v0.1 | lost (never completed) | reproducer; Python RIC issue #113 |
+| Mangum + FastAPI: Starlette `BackgroundTasks.add_task()` | coming in v0.1 | runs before response returned (adds latency) | reproducer; FastAPI discussion #7714 |
+| Mangum + FastAPI: daemon thread | coming in v0.1 | delayed until next invocation (thaw) | reproducer; AWS blog documents the freeze |
 
 The 10-line problem demo (generic todo API, no client/employer data):
 

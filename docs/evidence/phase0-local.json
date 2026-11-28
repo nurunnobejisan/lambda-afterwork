@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-11-28T06:17:55.825621+00:00",
+  "generated_at_utc": "2026-11-28T06:40:14.274797+00:00",
   "python": "3.12.16",
   "versions": {
     "fastapi": "0.165.0",
@@ -15,7 +15,7 @@
         "ok": true,
         "thread_alive_after_return": true
       },
-      "elapsed_ms": 0.06,
+      "elapsed_ms": 0.05,
       "outcome": "delayed until next invocation (thaw)"
     },
     "create_task": {
@@ -31,7 +31,7 @@
         "body": "{\"ok\":true}",
         "isBase64Encoded": false
       },
-      "elapsed_ms": 0.58,
+      "elapsed_ms": 0.66,
       "outcome": "lost (never completed)"
     },
     "background_tasks": {
@@ -47,7 +47,7 @@
         "body": "{\"ok\":true}",
         "isBase64Encoded": false
       },
-      "elapsed_ms": 31.34,
+      "elapsed_ms": 31.36,
       "outcome": "runs before response returned (adds latency)"
     },
     "daemon_thread": {
@@ -63,32 +63,32 @@
         "body": "{\"ok\":true}",
         "isBase64Encoded": false
       },
-      "elapsed_ms": 0.28,
+      "elapsed_ms": 0.3,
       "outcome": "delayed until next invocation (thaw)"
     }
   },
   "rows": [
     {
       "pattern": "plain handler: threading.Thread(...).start()",
-      "real_lambda": "not measured on AWS",
+      "real_lambda": "AWS benchmark: coming in v0.1",
       "local_fake": "delayed until next invocation (thaw)",
       "evidence": "bench/phase0_repro.py; AWS blog documents freeze until next invocation: https://aws.amazon.com/blogs/compute/running-code-after-returning-a-response-from-an-aws-lambda-function/"
     },
     {
       "pattern": "Mangum + FastAPI: asyncio.create_task() fire-and-forget",
-      "real_lambda": "not measured on AWS",
+      "real_lambda": "AWS benchmark: coming in v0.1",
       "local_fake": "lost (never completed)",
       "evidence": "bench/phase0_repro.py; Python RIC issue #113 asks for a post-response hook: https://github.com/aws/aws-lambda-python-runtime-interface-client/issues/113"
     },
     {
       "pattern": "Mangum + FastAPI: Starlette BackgroundTasks.add_task()",
-      "real_lambda": "not measured on AWS",
+      "real_lambda": "AWS benchmark: coming in v0.1",
       "local_fake": "runs before response returned (adds latency)",
       "evidence": "bench/phase0_repro.py; FastAPI discussion #7714 reports the same latency on real Lambda: https://github.com/fastapi/fastapi/discussions/7714"
     },
     {
       "pattern": "Mangum + FastAPI: daemon thread",
-      "real_lambda": "not measured on AWS",
+      "real_lambda": "AWS benchmark: coming in v0.1",
       "local_fake": "delayed until next invocation (thaw)",
       "evidence": "bench/phase0_repro.py; AWS blog: threads freeze with the environment: https://aws.amazon.com/blogs/compute/running-code-after-returning-a-response-from-an-aws-lambda-function/"
     }

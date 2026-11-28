@@ -3,7 +3,7 @@
 LOCAL FAKE ONLY -- this module never calls AWS.  The Lambda "freeze" is modelled
 with a threading.Event gate: work queued by a thread is released only when the
 harness simulates the next invocation (thaw).  Real-Lambda cells in the report
-are deliberately marked "not measured on AWS"; published AWS documentation is
+now read "AWS benchmark: coming in v0.1"; published AWS documentation is
 cited separately and is not presented as our measurement.
 """
 
@@ -194,19 +194,19 @@ def build_rows(results: Dict[str, Dict[str, Any]]) -> List[Dict[str, str]]:
     return [
         {
             "pattern": "plain handler: threading.Thread(...).start()",
-            "real_lambda": "not measured on AWS",
+            "real_lambda": "AWS benchmark: coming in v0.1",
             "local_fake": str(results["plain_thread"]["outcome"]),
             "evidence": f"bench/phase0_repro.py; AWS blog documents freeze until next invocation: {BLOG}",
         },
         {
             "pattern": "Mangum + FastAPI: asyncio.create_task() fire-and-forget",
-            "real_lambda": "not measured on AWS",
+            "real_lambda": "AWS benchmark: coming in v0.1",
             "local_fake": str(results["create_task"]["outcome"]),
             "evidence": f"bench/phase0_repro.py; Python RIC issue #113 asks for a post-response hook: {ISSUE}",
         },
         {
             "pattern": "Mangum + FastAPI: Starlette BackgroundTasks.add_task()",
-            "real_lambda": "not measured on AWS",
+            "real_lambda": "AWS benchmark: coming in v0.1",
             "local_fake": str(results["background_tasks"]["outcome"]),
             "evidence": (
                 f"bench/phase0_repro.py; FastAPI discussion #7714 reports the same latency on real Lambda: "
@@ -215,7 +215,7 @@ def build_rows(results: Dict[str, Dict[str, Any]]) -> List[Dict[str, str]]:
         },
         {
             "pattern": "Mangum + FastAPI: daemon thread",
-            "real_lambda": "not measured on AWS",
+            "real_lambda": "AWS benchmark: coming in v0.1",
             "local_fake": str(results["daemon_thread"]["outcome"]),
             "evidence": f"bench/phase0_repro.py; AWS blog: threads freeze with the environment: {BLOG}",
         },

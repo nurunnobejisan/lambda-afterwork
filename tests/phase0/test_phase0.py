@@ -18,4 +18,4 @@ def test_phase0_measured_outcomes() -> None:
     assert results["daemon_thread"]["done_before_return"] is False
     assert results["daemon_thread"]["done_after_thaw"] is True
 
-    assert all(row["real_lambda"] == "not measured on AWS" for row in payload["rows"])
+    assert all(row["real_lambda"] == "AWS benchmark: coming in v0.1" for row in payload["rows"])
