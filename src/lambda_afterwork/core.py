@@ -42,6 +42,11 @@ def is_lambda_env() -> bool:
 
 def defer(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
     """Queue a sync callable or coroutine function for after the response."""
+    if inspect.iscoroutine(fn):
+        fn.close()
+        raise TypeError("defer() expects a callable, e.g. defer(send, x), not defer(send(x))")
+    if not callable(fn):
+        raise TypeError("defer() expects a callable, got {0}".format(type(fn).__name__))
     invocation = current_invocation()
     if invocation is None:
         raise RuntimeError(
