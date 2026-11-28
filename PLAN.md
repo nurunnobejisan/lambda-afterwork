@@ -40,27 +40,42 @@ The local fake models "freeze" with a `threading.Event` gate; it is not a real L
 
 Decision: no blocking existing package found. Continue to Phase 1 only after the user accepts this Phase 0 report.
 
-## Design (Phase 1 — pending)
+## Design (implemented in Phase 1)
 
-Planned, not implemented: internal extension thread started at import/init; register with `AWS_LAMBDA_RUNTIME_API` for `INVOKE` only; queue per request id; `contextvars.copy_context()` at `defer()`; drain before `/event/next`; fail loudly if registration is not possible.
+- `src/lambda_afterwork/extension.py`: synchronous registration during Init for `INVOKE` only, then a daemon thread blocks on `/event/next`. Registration is synchronous so late imports can be detected instead of racing the handler.
+- `src/lambda_afterwork/queue.py`: the only shared mutable object. It maps request id → `InvocationState`, seals each queue at handler return, and is popped after drain.
+- `src/lambda_afterwork/context.py`: a `ContextVar` holds the current request id/Lambda context. Per-context values are not shared mutable state.
+- `src/lambda_afterwork/core.py`: `defer()` copies `contextvars.copy_context()` at queue time; `drain()` runs jobs FIFO, checks `deadline_margin_ms`, and routes dropped/failed jobs to hooks.
+- Off Lambda: `@after_response` drains synchronously after the handler (`local_mode="sync"` default) or reports every job as dropped (`local_mode="drop"`).
+- On Lambda: the decorator only seals; the extension drains before its next `/event/next`, so the environment is not released early.
 
 Non-obvious choices, in maintainer-sized words:
 
 - Internal extension thread instead of custom runtime: single artifact and the AWS blog's own pattern; the tradeoff is a thread and careful init ordering.
 - `INVOKE` only: the Extensions API explicitly forbids internal extensions from registering for `SHUTDOWN`.
-- Init-time registration: the API only accepts registration during `Extension init`; later use must be a loud error, not a silent no-op.
+- Init-time registration: the API only accepts registration during `Extension init`; later use is a loud `RuntimeError`, not a silent no-op.
+- `contextvars.copy_context()` at `defer()` time: a tenant id set before `defer()` is the one the job sees, even if the handler changes it later.
+
+## Phase 1 — verification
+
+- `pytest`: 10 passed; coverage on `lambda_afterwork/` is **91%** (target ≥90%).
+- `ruff check src tests`: all checks passed.
+- `mypy --strict src/lambda_afterwork`: no issues.
+- Fake Lambda server (`tests/fake_lambda/`) simulates invoke, response, extension `next`, and the freeze point; CI never calls AWS.
+- Isolation: 1,000 sequential fake/local invocations with different tenant ids; every job saw its own tenant and the registry was empty after each drain.
+- Deadline, crash-in-job, sync/async, local drop, and two-invocation fake extension tests pass.
 
 ## Risks / open questions
 
 - No real-AWS measurement yet; needs user go-ahead and their AWS profile.
-- Local runner is Python 3.9.6; project target is 3.10–3.13. CI must cover the target matrix.
-- Response streaming and SnapStart not measured. Opened AWS blog says response streaming is Node.js/custom-runtime only; Extensions API docs say Lambda Managed Instances cannot register for `INVOKE`.
-- Confirmation needed that the user accepts "no existing package found" before implementation continues.
+- Local runner is Python 3.9.6; project target is 3.10–3.13. CI must cover the target matrix. Ruff pyupgrade rules are deliberately off so local syntax stays runnable.
+- Response streaming and SnapStart not measured. Opened AWS blog says response streaming is Node.js/custom-runtime only; Extensions API docs say Lambda Managed Instances cannot register for `INVOKE`. Explicit errors for these cases are planned, not claimed.
+- Phase 2 (FastAPI/Mangum adapter + checker) is next.
 
 ## Phase status (5 lines)
 
-- done: Phase 0 local reproducer, measured table, gap/name re-check, README Why, PLAN
-- next: Phase 1 core after user approval
+- done: Phase 1 core (extension, queue, defer, contextvars, deadlines, fake Lambda, 91% coverage)
+- next: Phase 2 FastAPI/Mangum adapter and checker AW001–AW004
 - risks: no AWS run; local Python 3.9 only; streaming/SnapStart unmeasured
-- open questions: approve AWS run/profile? accept no-existing-package decision?
+- open questions: authorize real AWS integration run and budget?
 - cost spent: $0.00 (pip packages free; no AWS calls)

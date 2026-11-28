@@ -45,15 +45,22 @@ Gap re-check on 28 Nov 2026: PyPI name `lambda-afterwork` returned 404; `nurunno
 
 ## Install
 
-Not published yet. Publishing to TestPyPI/PyPI needs explicit approval (Checkpoint B).
+Not published yet. Publishing to TestPyPI/PyPI needs explicit approval (Checkpoint B). For local development, run from a checkout with `src` on `PYTHONPATH`.
 
 ## Usage
 
-Phase 1+ (not implemented yet):
+Plain handler (works on Lambda; locally it drains synchronously after the handler):
 
 ```python
 from lambda_afterwork import after_response, defer
+
+@after_response
+def handler(event, context):
+    defer(send_receipt, event["order_id"])
+    return {"statusCode": 200, "body": "ok"}
 ```
+
+FastAPI + Mangum (Phase 2; not implemented yet):
 
 ```python
 from fastapi import Depends, FastAPI
@@ -64,18 +71,42 @@ app = FastAPI()
 handler = wrap(Mangum(app), app)
 ```
 
+`defer()` with contextvars — the tenant/logger/trace values are copied at queue time, not at drain time:
+
 ```python
-# defer() will copy contextvars at queue time (tenant id, logger fields, trace).
-defer(send_receipt, order_id)
+from contextvars import ContextVar
+
+tenant = ContextVar("tenant")
+
+@after_response
+def handler(event, context):
+    tenant.set(event["tenant"])
+    defer(audit, tenant.get())
+    tenant.set("other")  # does not affect the queued job
+    return {"ok": True}
 ```
+
+`local_mode="drop"` is available for tests that want to assert what would be lost without the extension; the default is `"sync"` off Lambda.
 
 ## How it works
 
-Phase 1+ design: an in-process internal extension thread registers during Init with `AWS_LAMBDA_RUNTIME_API`, listens for `INVOKE` events, drains the per-invocation queue, then calls `/event/next` so Lambda may freeze the environment. One-line rationale: the AWS blog's internal-extension pattern keeps a single artifact and avoids a custom runtime; the Extensions API requires init-time registration and forbids `SHUTDOWN` for internal extensions.
+```text
+Init:   import lambda_afterwork -> register INVOKE-only internal extension (thread)
+Invoke: handler -> defer() copies contextvars into per-request queue -> handler returns
+Drain:  extension receives INVOKE -> waits for queue seal -> drains FIFO -> calls /event/next
+Freeze: Lambda freezes only after runtime and extension have both called next
+```
+
+One-line rationale: the AWS blog's internal-extension pattern keeps a single deployment artifact; the Extensions API requires init-time registration and forbids `SHUTDOWN` for internal extensions.
 
 ## Caveats
 
-Not yet measured by this project: response streaming, SnapStart, and real-Lambda latency. Opened AWS docs say response streaming is Node.js/custom-runtime only, so Python + Mangum is expected to be unsupported; Phase 1 will raise a clear error rather than guess. Lambda Managed Instances cannot register for `INVOKE` events (Extensions API docs), so this library is expected to be unsupported there too.
+- Post-response work still counts toward function timeout and billed duration; the environment cannot take the next request until the drain finishes.
+- `deadline_margin_ms` defaults to 500. If `get_remaining_time_in_millis()` is at or below the margin, remaining jobs are not started and are sent to `on_dropped(job, reason)` (default: structured ERROR log). Nothing is swallowed silently.
+- Exceptions from jobs go to `on_error(job, exc)` (default: ERROR log with traceback) and never affect the already-sent response.
+- FIFO per invocation. No retries. Durable work belongs in SQS/EventBridge; this library is best-effort only.
+- The queue registry is cleared after each drain. Only the queue registry holds shared mutable state.
+- Not measured by this project: response streaming, SnapStart, real-Lambda latency, and Managed Instances. Opened AWS docs say response streaming is Node.js/custom-runtime only and Managed Instances cannot register for `INVOKE`; explicit errors for those cases are planned, not yet claimed.
 
 ## Checker
 
