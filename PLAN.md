@@ -32,7 +32,7 @@ The local fake models "freeze" with a `threading.Event` gate; it is not a real L
 ### Gap and name re-check (28 Nov 2026)
 
 - PyPI `lambda-afterwork`: `https://pypi.org/pypi/lambda-afterwork/json` → HTTP 404 (free).
-- GitHub `nurunnobejisan/lambda-afterwork`: API → 404 (free). Repo to be created private.
+- GitHub `nurunnobejisan/lambda-afterwork`: API → 404 (free). Repo created **private** on 28 Nov 2026; `gh repo view --json visibility,nameWithOwner` returned `PRIVATE`. No visibility edit was requested or made.
 - GitHub repo search: `lambda-afterwork`, `lambda extension after response`, `post response lambda python`, `mangum background tasks` → no results.
 - Web search surfaced the AWS blog, Mangum, FastAPI discussion #7714, and generic articles; no Python package with a Mangum post-response wrapper.
 - Powertools docs list no post-response utility. Middleware Factory is before/after invocation, not after the caller receives the response.
