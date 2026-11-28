@@ -1,11 +1,14 @@
 """Shared invocation lifecycle context manager for decorators and adapters."""
 
+import logging
 import uuid
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator, List, Optional
 
 from .context import Invocation, _is_lambda_env, reset_invocation, set_invocation
 from .queue import Job, default_on_dropped, default_on_error, registry
+
+LOG = logging.getLogger("lambda_afterwork")
 
 HookDropped = Callable[[Job, str], None]
 HookError = Callable[[Job, BaseException], None]
@@ -35,10 +38,15 @@ def _finalize(
     on_dropped: Optional[HookDropped],
     deadline_ms: Optional[int] = None,
 ) -> None:
-    """Finish a sealed invocation locally; on Lambda the extension drains."""
+    """Finish a sealed invocation locally or via inline fallback; on Lambda extension drains."""
     if local_mode == "drop":
         _drop_all(request_id, on_dropped or default_on_dropped)
     elif not _is_lambda_env():
+        from .core import drain
+
+        drain(request_id, deadline_ms)
+    elif registry.is_inline(request_id):
+        LOG.warning("afterwork.inline_fallback request_id=%s", request_id)
         from .core import drain
 
         drain(request_id, deadline_ms)

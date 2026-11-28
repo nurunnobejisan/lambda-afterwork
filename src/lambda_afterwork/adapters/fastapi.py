@@ -11,6 +11,7 @@ from typing import Any, Callable, Optional
 
 from ..context import current_invocation
 from ..core import defer
+from ..queue import registry
 from ..scope import invocation_scope
 
 HookDropped = Callable[[Any, str], None]
@@ -50,6 +51,7 @@ def wrap(
     """
     if local_mode not in ("sync", "drop"):
         raise ValueError("local_mode must be 'sync' or 'drop'")
+    registry.mark_wrapped()
 
     @functools.wraps(handler)
     def wrapped(event: Any, context: Any = None, *args: Any, **kwargs: Any) -> Any:

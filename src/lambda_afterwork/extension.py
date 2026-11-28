@@ -80,6 +80,17 @@ class Extension:
             return max(0.05, (float(deadline_ms) - time.time() * 1000) / 1000.0)
         return 5.0
 
+    @staticmethod
+    def _state_wait_timeout() -> float:
+        if not registry.wrapped:
+            return 0.02
+        raw = os.environ.get("AFTERWORK_STATE_WAIT_MS", "1000")
+        try:
+            ms = int(raw)
+        except ValueError:
+            ms = 1000
+        return max(0.0, ms / 1000.0)
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
@@ -99,9 +110,8 @@ class Extension:
 
             deadline_ms = event.get("deadlineMs")
             request_id = str(request_id)
-            # Only wait for a queue that the wrapped handler actually created.
-            # An unwrapped handler must release the environment immediately.
-            if not registry.wait_for_state(request_id, 0.02):
+            registry.wait_for_state(request_id, self._state_wait_timeout())
+            if not registry.claim_or_release(request_id):
                 continue
             registry.wait_for_seal(request_id, self._seal_timeout(deadline_ms))
             drain(request_id, deadline_ms if isinstance(deadline_ms, int) else None)

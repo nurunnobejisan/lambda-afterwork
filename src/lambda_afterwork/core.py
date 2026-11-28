@@ -132,6 +132,7 @@ def after_response(
                 "lambda-afterwork was imported after Init; decorate handlers at "
                 "module top level so the extension can register in time."
             )
+        registry.mark_wrapped()
 
         @functools.wraps(handler)
         def wrapped(event: Any, context: Any = None, *args: Any, **kwargs: Any) -> Any:

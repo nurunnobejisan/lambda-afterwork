@@ -38,6 +38,7 @@ class InvocationState:
     on_dropped: Optional[Callable[[Job, str], None]] = None
     on_error: Optional[Callable[[Job, BaseException], None]] = None
     local_mode: str = "sync"
+    inline: bool = False
     jobs: Deque[Job] = field(default_factory=deque)
     sealed: threading.Event = field(default_factory=threading.Event)
 
@@ -69,8 +70,11 @@ class QueueRegistry:
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
+        self._state_cond = threading.Condition(self._lock)
         self._states: Dict[str, InvocationState] = {}
+        self._released: Dict[str, float] = {}
         self._registered = False
+        self._wrapped = False
 
     def mark_registered(self) -> None:
         with self._lock:
@@ -80,6 +84,21 @@ class QueueRegistry:
     def registered(self) -> bool:
         with self._lock:
             return self._registered
+
+    def mark_wrapped(self) -> None:
+        with self._lock:
+            self._wrapped = True
+
+    @property
+    def wrapped(self) -> bool:
+        with self._lock:
+            return self._wrapped
+
+    def _prune_released_locked(self, now: float) -> None:
+        cutoff = now - 60.0
+        stale = [rid for rid, ts in self._released.items() if ts < cutoff]
+        for rid in stale:
+            del self._released[rid]
 
     def create(
         self,
@@ -93,14 +112,17 @@ class QueueRegistry:
         with self._lock:
             if request_id in self._states:
                 raise RuntimeError("duplicate lambda-afterwork invocation: " + request_id)
+            inline = self._released.pop(request_id, None) is not None
             state = InvocationState(
                 request_id=request_id,
                 deadline_margin_ms=deadline_margin_ms,
                 on_dropped=on_dropped,
                 on_error=on_error,
                 local_mode=local_mode,
+                inline=inline,
             )
             self._states[request_id] = state
+            self._state_cond.notify_all()
             return state
 
     def add(self, request_id: str, job: Job) -> None:
@@ -123,15 +145,31 @@ class QueueRegistry:
         with self._lock:
             return request_id in self._states
 
+    def is_inline(self, request_id: str) -> bool:
+        with self._lock:
+            state = self._states.get(request_id)
+            return state.inline if state is not None else False
+
     def wait_for_state(self, request_id: str, timeout: float) -> bool:
-        """Briefly allow the runtime to create a state after the INVOKE event."""
-        end = time.monotonic() + timeout
-        while True:
-            if self.has(request_id):
+        """Wait without holding the registry lock for the handler to create a state."""
+        end = time.monotonic() + max(0.0, timeout)
+        with self._state_cond:
+            while request_id not in self._states:
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._state_cond.wait(remaining)
+            return True
+
+    def claim_or_release(self, request_id: str) -> bool:
+        """Atomically claim an existing state for extension drain, or release it to inline."""
+        with self._lock:
+            if request_id in self._states:
                 return True
-            if time.monotonic() >= end:
-                return False
-            time.sleep(0.005)
+            now = time.monotonic()
+            self._prune_released_locked(now)
+            self._released[request_id] = now
+            return False
 
     def wait_for_seal(self, request_id: str, timeout: float) -> Optional[InvocationState]:
         end = time.monotonic() + timeout
