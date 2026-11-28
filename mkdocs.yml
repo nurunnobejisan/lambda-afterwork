@@ -1,0 +1,26 @@
+site_name: lambda-afterwork
+site_description: Run work after the Lambda response is returned, with a checker for patterns that lose it.
+repo_url: https://github.com/nurunnobejisan/lambda-afterwork
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - content.code.copy
+markdown_extensions:
+  - admonition
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format ''
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - How it works: how-it-works.md
+  - Caveats: caveats.md
+  - Rules:
+      - AW001: rules/aw001.md
+      - AW002: rules/aw002.md
+      - AW003: rules/aw003.md
+      - AW004: rules/aw004.md
+  - FAQ: faq.md
