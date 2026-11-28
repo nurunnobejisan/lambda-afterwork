@@ -7,14 +7,35 @@ after its drain, so work from invocation N cannot leak into invocation N+1.
 
 import json
 import logging
+import os
 import threading
 import time
 from collections import deque
 from contextvars import Context
 from dataclasses import dataclass, field
-from typing import Any, Callable, Deque, Dict, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 LOG = logging.getLogger("lambda_afterwork")
+
+
+class AfterworkQueueFull(RuntimeError):
+    """Raised by defer() when the invocation's job queue reaches max_jobs."""
+
+
+def _default_max_jobs() -> int:
+    raw = os.environ.get("AFTERWORK_MAX_JOBS", "100")
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 100
+
+
+def _orphan_ttl_s() -> float:
+    raw = os.environ.get("AFTERWORK_ORPHAN_TTL_S", "60")
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return 60.0
 
 
 @dataclass(frozen=True)
@@ -39,6 +60,8 @@ class InvocationState:
     on_error: Optional[Callable[[Job, BaseException], None]] = None
     local_mode: str = "sync"
     inline: bool = False
+    max_jobs: int = 100
+    created_at: float = field(default_factory=time.monotonic)
     jobs: Deque[Job] = field(default_factory=deque)
     sealed: threading.Event = field(default_factory=threading.Event)
 
@@ -100,6 +123,35 @@ class QueueRegistry:
         for rid in stale:
             del self._released[rid]
 
+    def _drop_state_jobs(self, state: InvocationState, reason: str) -> None:
+        hook = state.on_dropped or default_on_dropped
+        for job in list(state.jobs):
+            try:
+                hook(job, reason)
+            except Exception as exc:  # pragma: no cover - defensive
+                default_on_error(job, exc)
+
+    def reap_orphans(self, ttl_s: Optional[float] = None) -> int:
+        """Remove un-drained states older than TTL and notify on_dropped."""
+        ttl = _orphan_ttl_s() if ttl_s is None else max(0.0, ttl_s)
+        now = time.monotonic()
+        expired: List[InvocationState] = []
+        with self._lock:
+            self._prune_released_locked(now)
+            orphan_ids = [
+                rid for rid, st in self._states.items() if (now - st.created_at) > ttl
+            ]
+            for rid in orphan_ids:
+                expired.append(self._states.pop(rid))
+        for st in expired:
+            LOG.warning(
+                "afterwork.orphan_reaped request_id=%s dropped=%d",
+                st.request_id,
+                len(st.jobs),
+            )
+            self._drop_state_jobs(st, "orphan_ttl_expired")
+        return len(expired)
+
     def create(
         self,
         request_id: str,
@@ -108,10 +160,13 @@ class QueueRegistry:
         on_dropped: Optional[Callable[[Job, str], None]],
         on_error: Optional[Callable[[Job, BaseException], None]],
         local_mode: str,
+        max_jobs: Optional[int] = None,
     ) -> InvocationState:
+        self.reap_orphans()
+        limit = _default_max_jobs() if max_jobs is None else max(1, max_jobs)
+        stale: Optional[InvocationState] = None
         with self._lock:
-            if request_id in self._states:
-                raise RuntimeError("duplicate lambda-afterwork invocation: " + request_id)
+            stale = self._states.pop(request_id, None)
             inline = self._released.pop(request_id, None) is not None
             state = InvocationState(
                 request_id=request_id,
@@ -120,10 +175,18 @@ class QueueRegistry:
                 on_error=on_error,
                 local_mode=local_mode,
                 inline=inline,
+                max_jobs=limit,
             )
             self._states[request_id] = state
             self._state_cond.notify_all()
-            return state
+        if stale is not None:
+            LOG.warning(
+                "afterwork.stale_state_replaced request_id=%s dropped=%d",
+                request_id,
+                len(stale.jobs),
+            )
+            self._drop_state_jobs(stale, "stale_state_replaced")
+        return state
 
     def add(self, request_id: str, job: Job) -> None:
         with self._lock:
@@ -132,6 +195,10 @@ class QueueRegistry:
                 raise RuntimeError("defer() called outside an active invocation")
             if state.sealed.is_set():
                 raise RuntimeError("defer() called after the response was sealed")
+            if len(state.jobs) >= state.max_jobs:
+                raise AfterworkQueueFull(
+                    "afterwork queue is full (max_jobs={0})".format(state.max_jobs)
+                )
             state.jobs.append(job)
 
     def seal(self, request_id: str) -> None:
@@ -190,6 +257,27 @@ class QueueRegistry:
     def clear(self, request_id: str) -> None:
         with self._lock:
             self._states.pop(request_id, None)
+
+    def snapshot(self) -> Dict[str, Any]:
+        """Return a read-only snapshot of current registry state for diagnostics."""
+        now = time.monotonic()
+        with self._lock:
+            return {
+                "registered": self._registered,
+                "wrapped": self._wrapped,
+                "active_invocations": len(self._states),
+                "released_pending": len(self._released),
+                "invocations": {
+                    rid: {
+                        "jobs": len(st.jobs),
+                        "max_jobs": st.max_jobs,
+                        "sealed": st.sealed.is_set(),
+                        "inline": st.inline,
+                        "age_s": round(now - st.created_at, 3),
+                    }
+                    for rid, st in self._states.items()
+                },
+            }
 
     def __len__(self) -> int:
         with self._lock:

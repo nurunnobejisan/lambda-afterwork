@@ -121,6 +121,7 @@ def after_response(
     on_dropped: Optional[HookDropped] = None,
     on_error: Optional[HookError] = None,
     local_mode: str = "sync",
+    max_jobs: Optional[int] = None,
 ) -> Callable[..., Any]:
     """Decorate a plain Lambda handler; defer() becomes available inside it."""
     if local_mode not in ("sync", "drop"):
@@ -142,6 +143,7 @@ def after_response(
                 on_dropped=on_dropped,
                 on_error=on_error,
                 local_mode=local_mode,
+                max_jobs=max_jobs,
             ):
                 return handler(event, context, *args, **kwargs)
 

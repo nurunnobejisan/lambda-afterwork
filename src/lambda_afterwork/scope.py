@@ -60,6 +60,7 @@ def invocation_scope(
     on_dropped: Optional[HookDropped] = None,
     on_error: Optional[HookError] = None,
     local_mode: str = "sync",
+    max_jobs: Optional[int] = None,
 ) -> Iterator[str]:
     """Create, bind, seal, and finalize a single invocation's afterwork queue."""
     if local_mode not in ("sync", "drop"):
@@ -72,6 +73,7 @@ def invocation_scope(
         on_dropped=on_dropped,
         on_error=on_error,
         local_mode=local_mode,
+        max_jobs=max_jobs,
     )
     token = set_invocation(Invocation(request_id=request_id, context=context))
     try:
