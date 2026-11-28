@@ -1,0 +1,7 @@
+- id: lambda-afterwork-check
+  name: lambda-afterwork
+  description: Flag patterns that lose or delay Lambda after-response work.
+  entry: lambda-afterwork check
+  language: python
+  types: [python]
+  files: '(^|/)(handler|lambda_handler).*\.py$|mangum|afterwork'
