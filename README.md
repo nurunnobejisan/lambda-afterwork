@@ -9,6 +9,8 @@ uv venv --python 3.12 .venv && uv pip install -e ".[dev]"
 uv run pytest -q
 ```
 
+**Demo:** a short terminal capture of `lambda-afterwork check` will be added here.
+
 **Example result:** the local fake reproducer shows fire-and-forget tasks being lost; **AWS benchmark: coming in v0.1**.
 
 ## Why
