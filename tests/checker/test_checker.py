@@ -210,10 +210,18 @@ def test_flake8_plugin_reads_file_when_lines_are_missing(tmp_path) -> None:
     path.write_text(SOURCE, encoding="utf-8")
     checker = AWChecker(ast.parse(SOURCE), str(path), None)
     messages = [message for _, _, message, _ in checker.run()]
-    assert MESSAGES["AW002"] in messages
+    assert "AW002 " + MESSAGES["AW002"] in messages
 
 
 def test_flake8_plugin_yields_findings() -> None:
     checker = AWChecker(ast.parse(SOURCE), "app.py", SOURCE.splitlines(keepends=True))
     messages = [message for _, _, message, _ in checker.run()]
-    assert MESSAGES["AW003"] in messages
+    assert "AW003 " + MESSAGES["AW003"] in messages
+
+
+def test_flake8_plugin_codes_are_selectable() -> None:
+    checker = AWChecker(ast.parse(SOURCE), "app.py", SOURCE.splitlines(keepends=True))
+    messages = [message for _, _, message, _ in checker.run()]
+    assert {message.split(" ", 1)[0] for message in messages} == {
+        "AW001", "AW002", "AW003", "AW004",
+    }

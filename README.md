@@ -159,7 +159,7 @@ Exit codes: `0` clean, `1` findings, `2` usage error (for example, a path that d
 - **AW003** — “BackgroundTasks run before the Lambda response is returned; this adds latency, it does not defer work.”
 - **AW004** — executor `submit()` without waiting for the result.
 
-Ruff has no third-party plugin system, so this project does **not** claim a ruff rule. The same checks ship as a flake8 plugin under entry point `AW` and as a pre-commit hook. Rule pages: [AW001](docs/rules/aw001.md), [AW002](docs/rules/aw002.md), [AW003](docs/rules/aw003.md), [AW004](docs/rules/aw004.md).
+Ruff has no third-party plugin system, so this project does **not** claim a ruff rule. The same checks ship as a flake8 plugin under entry point `AW` and as a pre-commit hook. Each flake8 message is prefixed with its code, so standard `--select AW` and `--ignore AW001` work as expected. Rule pages: [AW001](docs/rules/aw001.md), [AW002](docs/rules/aw002.md), [AW003](docs/rules/aw003.md), [AW004](docs/rules/aw004.md).
 
 ## Comparison with alternatives
 

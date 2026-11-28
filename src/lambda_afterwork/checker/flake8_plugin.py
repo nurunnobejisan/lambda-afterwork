@@ -27,4 +27,11 @@ class AWChecker:
 
     def run(self) -> Iterator[Tuple[int, int, str, Any]]:
         for finding in self.findings:
-            yield finding.line, finding.col + 1, finding.message, type(self)
+            # Flake8 derives the violation code from the first word of the
+            # message, so --select AW / --ignore AW001 only work with a prefix.
+            yield (
+                finding.line,
+                finding.col + 1,
+                "{0} {1}".format(finding.code, finding.message),
+                type(self),
+            )
