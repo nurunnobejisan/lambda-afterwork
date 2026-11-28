@@ -32,8 +32,32 @@ class Extension:
     def registered(self) -> bool:
         return self.identifier is not None
 
+    def _post_error(self, path: str, error_type: str, message: str) -> None:
+        headers: dict[str, str] = {
+            "Content-Type": "application/json",
+            "Lambda-Extension-Function-Error-Type": error_type,
+            "Lambda-Extension-Name": self.name,
+        }
+        if self.identifier:
+            headers["Lambda-Extension-Identifier"] = self.identifier
+        body = json.dumps({"errorMessage": message, "errorType": error_type}).encode("utf-8")
+        request = Request(self._url(path), data=body, headers=headers, method="POST")
+        try:
+            with urlopen(request, timeout=2):
+                pass
+        except Exception as exc:  # pragma: no cover - best-effort error reporting
+            LOG.debug("failed to report extension error to %s: %s", path, exc)
+
     def start(self) -> "Extension":
-        self.identifier = self._register()
+        try:
+            self.identifier = self._register()
+        except Exception as exc:
+            self._post_error(
+                "/2020-01-01/extension/init/error",
+                "Afterwork.InitError",
+                str(exc),
+            )
+            raise
         registry.mark_registered()
         self._thread = threading.Thread(
             target=self._loop, name="lambda-afterwork-extension", daemon=True
@@ -91,14 +115,28 @@ class Extension:
             ms = 1000
         return max(0.0, ms / 1000.0)
 
+    def _next_event_with_retry(self) -> Any:
+        try:
+            return self._next_event()
+        except Exception as first_exc:
+            if self._stop.is_set():
+                raise
+            LOG.warning("extension /event/next failed, retrying once: %s", first_exc)
+            return self._next_event()
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
-                event = self._next_event()
+                event = self._next_event_with_retry()
             except Exception as exc:
                 if self._stop.is_set():
                     return
-                LOG.error("extension /event/next failed: %s", exc, exc_info=True)
+                LOG.error("extension /event/next failed after retry: %s", exc, exc_info=True)
+                self._post_error(
+                    "/2020-01-01/extension/exit/error",
+                    "Afterwork.ExtensionLoopError",
+                    str(exc),
+                )
                 return
 
             if event.get("eventType") != "INVOKE":
@@ -114,7 +152,10 @@ class Extension:
             if not registry.claim_or_release(request_id):
                 continue
             registry.wait_for_seal(request_id, self._seal_timeout(deadline_ms))
-            drain(request_id, deadline_ms if isinstance(deadline_ms, int) else None)
+            try:
+                drain(request_id, deadline_ms if isinstance(deadline_ms, int) else None)
+            except Exception as exc:
+                LOG.error("extension drain failed for %s: %s", request_id, exc, exc_info=True)
 
 
 _default_extension: Optional[Extension] = None

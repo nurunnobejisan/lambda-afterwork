@@ -9,3 +9,4 @@ def _reset_registry_wrapped_flag() -> None:
     with registry._lock:
         registry._wrapped = False
         registry._released.clear()
+        registry._states.clear()

@@ -22,6 +22,10 @@ class FakeLambdaState:
         self.responses: Dict[str, Any] = {}
         self.extension_next_calls: list[float] = []
         self.extension_events: list[Dict[str, Any]] = []
+        self.init_errors: list[Dict[str, Any]] = []
+        self.exit_errors: list[Dict[str, Any]] = []
+        self.fail_register: bool = False
+        self.event_next_failures: int = 0
         self.stopped = False
 
     def invoke(self, request_id: str, payload: Any, deadline_ms: int, timeout: float = 5.0) -> None:
@@ -60,6 +64,8 @@ class FakeLambdaState:
                 "responses": dict(self.responses),
                 "extension_next_calls": list(self.extension_next_calls),
                 "extension_events": [dict(event) for event in self.extension_events],
+                "init_errors": [dict(err) for err in self.init_errors],
+                "exit_errors": [dict(err) for err in self.exit_errors],
             }
 
 
@@ -116,6 +122,9 @@ class Handler(BaseHTTPRequestHandler):
         body = self._body()
 
         if path == "/2020-01-01/extension/register":
+            if self.state.fail_register:
+                self._json(500, {"error": "injected register failure"})
+                return
             if not self.headers.get("Lambda-Extension-Name"):
                 self._json(400, {"error": "missing Lambda-Extension-Name"})
                 return
@@ -125,6 +134,32 @@ class Handler(BaseHTTPRequestHandler):
                 {"functionName": "fake", "functionVersion": "$LATEST", "handler": "fake"},
                 {"Lambda-Extension-Identifier": identifier},
             )
+            return
+
+        if path == "/2020-01-01/extension/init/error":
+            with self.state.cond:
+                self.state.init_errors.append(
+                    {
+                        "error_type": self.headers.get("Lambda-Extension-Function-Error-Type"),
+                        "identifier": self.headers.get("Lambda-Extension-Identifier"),
+                        "body": body,
+                    }
+                )
+                self.state.cond.notify_all()
+            self._json(202, {"status": "OK"})
+            return
+
+        if path == "/2020-01-01/extension/exit/error":
+            with self.state.cond:
+                self.state.exit_errors.append(
+                    {
+                        "error_type": self.headers.get("Lambda-Extension-Function-Error-Type"),
+                        "identifier": self.headers.get("Lambda-Extension-Identifier"),
+                        "body": body,
+                    }
+                )
+                self.state.cond.notify_all()
+            self._json(202, {"status": "OK"})
             return
 
         if path == "/control/invoke":
@@ -183,8 +218,16 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/2020-01-01/extension/event/next":
+            inject_fail = False
             with self.state.cond:
                 self.state.extension_next_calls.append(time.monotonic())
+                if self.state.event_next_failures > 0:
+                    self.state.event_next_failures -= 1
+                    inject_fail = True
+            if inject_fail:
+                self._json(500, {"error": "injected event/next failure"})
+                return
+            with self.state.cond:
                 while True:
                     if self.state.stopped:
                         break
