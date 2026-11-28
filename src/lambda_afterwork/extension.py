@@ -98,8 +98,13 @@ class Extension:
                 continue
 
             deadline_ms = event.get("deadlineMs")
-            registry.wait_for_seal(str(request_id), self._seal_timeout(deadline_ms))
-            drain(str(request_id), deadline_ms if isinstance(deadline_ms, int) else None)
+            request_id = str(request_id)
+            # Only wait for a queue that the wrapped handler actually created.
+            # An unwrapped handler must release the environment immediately.
+            if not registry.wait_for_state(request_id, 0.02):
+                continue
+            registry.wait_for_seal(request_id, self._seal_timeout(deadline_ms))
+            drain(request_id, deadline_ms if isinstance(deadline_ms, int) else None)
 
 
 _default_extension: Optional[Extension] = None

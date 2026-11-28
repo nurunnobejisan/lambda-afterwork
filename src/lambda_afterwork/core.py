@@ -56,6 +56,10 @@ def defer(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
 
 
 def _remaining_ms(job: Job, deadline_ms: Optional[int]) -> Optional[int]:
+    # On Lambda the INVOKE event's deadlineMs is authoritative: it is the same
+    # deadline the runtime uses, independent of the handler context object.
+    if deadline_ms is not None:
+        return max(0, int(deadline_ms - time.time() * 1000))
     getter = getattr(job.lambda_context, "get_remaining_time_in_millis", None)
     if callable(getter):
         try:
@@ -63,8 +67,6 @@ def _remaining_ms(job: Job, deadline_ms: Optional[int]) -> Optional[int]:
         except Exception as exc:  # pragma: no cover - defensive, logged loudly
             default_on_error(job, exc)
             return None
-    if deadline_ms is not None:
-        return max(0, int(deadline_ms - time.time() * 1000))
     return None
 
 
@@ -121,6 +123,20 @@ def _drop_all(request_id: str, on_dropped: HookDropped) -> int:
     return len(jobs)
 
 
+def _finalize(
+    request_id: str,
+    *,
+    local_mode: str,
+    on_dropped: Optional[HookDropped],
+    deadline_ms: Optional[int] = None,
+) -> None:
+    """Finish a sealed invocation locally; on Lambda the extension drains."""
+    if local_mode == "drop":
+        _drop_all(request_id, on_dropped or default_on_dropped)
+    elif not is_lambda_env():
+        drain(request_id, deadline_ms)
+
+
 def after_response(
     func: Optional[Callable[..., Any]] = None,
     *,
@@ -154,17 +170,23 @@ def after_response(
             try:
                 response = handler(event, context, *args, **kwargs)
             except BaseException:
-                registry.clear(request_id)
+                # A failed handler must not strand a queue or block the extension.
+                registry.seal(request_id)
                 reset_invocation(token)
+                _finalize(
+                    request_id,
+                    local_mode=local_mode,
+                    on_dropped=on_dropped,
+                )
                 raise
 
             registry.seal(request_id)
             reset_invocation(token)
-
-            if local_mode == "drop":
-                _drop_all(request_id, on_dropped or default_on_dropped)
-            elif not is_lambda_env():
-                drain(request_id)
+            _finalize(
+                request_id,
+                local_mode=local_mode,
+                on_dropped=on_dropped,
+            )
             # On Lambda the extension drains after /event/next of invocation N.
             return response
 

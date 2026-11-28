@@ -20,6 +20,7 @@ class FakeLambdaState:
         self.runtime_done = False
         self.extension_done = False
         self.responses: Dict[str, Any] = {}
+        self.extension_next_calls: list[float] = []
         self.stopped = False
 
     def invoke(self, request_id: str, payload: Any, deadline_ms: int, timeout: float = 5.0) -> None:
@@ -56,6 +57,7 @@ class FakeLambdaState:
                 "runtime_done": self.runtime_done,
                 "extension_done": self.extension_done,
                 "responses": dict(self.responses),
+                "extension_next_calls": list(self.extension_next_calls),
             }
 
 
@@ -178,6 +180,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/2020-01-01/extension/event/next":
             with self.state.cond:
+                self.state.extension_next_calls.append(time.monotonic())
                 while True:
                     if self.state.stopped:
                         break
@@ -243,6 +246,13 @@ class FakeLambdaServer:
 
     def wait_extension_done(self, timeout: float = 5.0) -> bool:
         return self.state.wait_extension_done(timeout)
+
+    def wait_extension_next_call(self, after_count: int, timeout: float = 5.0) -> bool:
+        with self.state.cond:
+            end = time.monotonic() + timeout
+            while len(self.state.extension_next_calls) <= after_count and time.monotonic() < end:
+                self.state.cond.wait(0.005)
+            return len(self.state.extension_next_calls) > after_count
 
     def snapshot(self) -> Dict[str, Any]:
         return self.state.snapshot()

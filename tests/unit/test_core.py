@@ -103,12 +103,15 @@ def test_local_mode_drop_reports_every_job() -> None:
     assert len(registry) == 0
 
 
-def test_handler_exception_clears_registry() -> None:
+def test_handler_exception_still_seals_and_drains() -> None:
+    seen = []
+
     @after_response
     def handler(event, context):
-        defer(lambda: None)
+        defer(lambda: seen.append("ran"))
         raise RuntimeError("handler failed")
 
     with pytest.raises(RuntimeError, match="handler failed"):
         handler({}, None)
+    assert seen == ["ran"]
     assert len(registry) == 0

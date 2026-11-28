@@ -119,6 +119,20 @@ class QueueRegistry:
                 raise RuntimeError("cannot seal an unknown invocation: " + request_id)
             state.sealed.set()
 
+    def has(self, request_id: str) -> bool:
+        with self._lock:
+            return request_id in self._states
+
+    def wait_for_state(self, request_id: str, timeout: float) -> bool:
+        """Briefly allow the runtime to create a state after the INVOKE event."""
+        end = time.monotonic() + timeout
+        while True:
+            if self.has(request_id):
+                return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.005)
+
     def wait_for_seal(self, request_id: str, timeout: float) -> Optional[InvocationState]:
         end = time.monotonic() + timeout
         while True:
