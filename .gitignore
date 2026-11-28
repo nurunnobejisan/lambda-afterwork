@@ -1,4 +1,6 @@
 .venv/
+.venv312/
+site/
 __pycache__/
 *.py[cod]
 .env

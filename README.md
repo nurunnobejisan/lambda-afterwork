@@ -2,7 +2,7 @@
 
 **Run work after the Lambda response is returned — and flag the patterns that silently lose it.**
 
-> Phase 0 status (28 Nov 2026): local measurements only. No AWS run was performed, so every real-Lambda cell below says **not measured on AWS**. Published AWS/docs links are cited as sources, not as our measurements.
+> Phase 0 status (28 Nov 2026): local measurements only. No AWS run was performed — the profile was given as the literal placeholder `<profile-name>` and the AWS CLI is unavailable here — so every real-Lambda cell below says **not measured on AWS**. Published AWS/docs links are cited as sources, not as our measurements.
 
 ## Why
 
@@ -60,7 +60,7 @@ def handler(event, context):
     return {"statusCode": 200, "body": "ok"}
 ```
 
-FastAPI + Mangum (Phase 2; not implemented yet):
+FastAPI + Mangum (implemented):
 
 ```python
 from fastapi import Depends, FastAPI
@@ -68,6 +68,12 @@ from mangum import Mangum
 from lambda_afterwork.adapters.fastapi import Afterwork, wrap
 
 app = FastAPI()
+
+@app.post("/todos")
+async def create(afterwork: Afterwork = Depends(Afterwork)):
+    afterwork.defer(index_todo, "todo-id")
+    return {"ok": True}
+
 handler = wrap(Mangum(app), app)
 ```
 
@@ -102,19 +108,36 @@ One-line rationale: the AWS blog's internal-extension pattern keeps a single dep
 ## Caveats
 
 - Post-response work still counts toward function timeout and billed duration; the environment cannot take the next request until the drain finishes.
-- `deadline_margin_ms` defaults to 500. If `get_remaining_time_in_millis()` is at or below the margin, remaining jobs are not started and are sent to `on_dropped(job, reason)` (default: structured ERROR log). Nothing is swallowed silently.
+- `deadline_margin_ms` defaults to 500. On Lambda the INVOKE event's `deadlineMs` is authoritative; at or below the margin, remaining jobs are not started and go to `on_dropped(job, reason)` (default: structured ERROR log). Nothing is swallowed silently.
 - Exceptions from jobs go to `on_error(job, exc)` (default: ERROR log with traceback) and never affect the already-sent response.
+- A handler that raises still seals its queue and drains it before the error propagates; an unwrapped or empty invocation releases the environment immediately.
+- Deferred coroutines run in a fresh `asyncio.run()` loop inside the extension thread. Reusing a client bound to the request loop fails; create the client inside the deferred coroutine instead (tested in `tests/unit/test_loop_bound.py`).
 - FIFO per invocation. No retries. Durable work belongs in SQS/EventBridge; this library is best-effort only.
 - The queue registry is cleared after each drain. Only the queue registry holds shared mutable state.
 - Not measured by this project: response streaming, SnapStart, real-Lambda latency, and Managed Instances. Opened AWS docs say response streaming is Node.js/custom-runtime only and Managed Instances cannot register for `INVOKE`; explicit errors for those cases are planned, not yet claimed.
 
 ## Checker
 
-Phase 3+: `lambda-afterwork check src/` with AW001–AW004, JSON output, and `# afterwork: ignore[AW001]` suppressions. Ruff has no third-party plugin system; a flake8 plugin entry point `AW` and a pre-commit hook are planned instead.
+```bash
+lambda-afterwork check src/
+lambda-afterwork check src/ --json --glob "src/**/*lambda*.py"
+```
+
+Exit codes: `0` clean, `1` findings, `2` usage error. Suppress a reviewed line with `# afterwork: ignore[AW001]` (or `[ALL]`). Rules:
+
+- **AW001** — fire-and-forget `create_task`/`ensure_future`/`loop.create_task` (lost in the local fake).
+- **AW002** — `threading.Thread(...).start()` in a handler path (froze until next invocation in the local fake).
+- **AW003** — `BackgroundTasks.add_task()` (ran **before** the response and added latency in the local fake; not “dropped”).
+- **AW004** — executor `submit()` without waiting for the result.
+
+Ruff has no third-party plugin system, so this project does **not** claim a ruff rule. The same checks ship as a flake8 plugin under entry point `AW` and as a pre-commit hook. Rule pages: [AW001](docs/rules/aw001.md), [AW002](docs/rules/aw002.md), [AW003](docs/rules/aw003.md), [AW004](docs/rules/aw004.md).
 
 ## Comparison with alternatives
 
-Phase 1+ will document when SQS/EventBridge, Powertools, or Step Functions are the better choice. Durable work belongs in those services; this library is only for best-effort work that may be dropped when the deadline is reached.
+- **SQS / EventBridge**: choose these when the work must be durable, retried, or audited. This library is best-effort only.
+- **Step Functions**: choose this for long-running or stateful orchestration beyond one Lambda timeout.
+- **Powertools for AWS Lambda (Python)**: no listed utility provides post-response execution with Mangum; its Middleware Factory is before/after invocation, not after the caller receives the response.
+- **Starlette/FastAPI BackgroundTasks**: fine when latency inside the request is acceptable; Phase 0 measured it adding latency, not running after the response.
 
 ---
 

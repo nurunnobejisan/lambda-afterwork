@@ -56,26 +56,42 @@ Non-obvious choices, in maintainer-sized words:
 - Init-time registration: the API only accepts registration during `Extension init`; later use is a loud `RuntimeError`, not a silent no-op.
 - `contextvars.copy_context()` at `defer()` time: a tenant id set before `defer()` is the one the job sees, even if the handler changes it later.
 
-## Phase 1 — verification
+## Pre-Phase-2 verification (28 Nov 2026)
 
-- `pytest`: 10 passed; coverage on `lambda_afterwork/` is **91%** (target ≥90%).
+- Python 3.12.16 installed with `uv 0.13.7`; all tests re-run on 3.12. CI matrix added for **3.10, 3.11, 3.12, 3.13** in `.github/workflows/ci.yml`.
+- `pytest --collect-only -q`: 10 tests before the added cases.
+- Raising handler now seals and drains before re-raising. Extension releases within 50 ms in the fake; empty and unwrapped invocations release immediately.
+- Back-to-back invocations cannot cross-release. Extension drain is keyed on the INVOKE event's `requestId`; its `deadlineMs` is authoritative for deadline drops.
+- Loop-bound client failure is tested; documented fix is to construct the client inside the deferred coroutine.
+- Real AWS not run: the profile was written literally as `<profile-name>` and `aws` is not installed. Budget cap ($1), region (ap-southeast-1), 200-invocation cap, Python 3.12, request-ID logging, and `sam delete` remain **not measured on AWS**. No deploy was attempted, so there is no `sam delete` output to show.
+
+## Phase 2 — FastAPI/Mangum adapter + checker (implemented)
+
+- `src/lambda_afterwork/adapters/fastapi.py`: `Afterwork` dependency and `wrap(Mangum(app), app)`. The adapter does not import FastAPI; the core remains stdlib-only.
+- `src/lambda_afterwork/checker/`: AST CLI (`lambda-afterwork check`), JSON output, exit codes, `--glob`, `# afterwork: ignore[AW001]`/`[ALL]` suppressions, and flake8 entry point `AW`.
+- Rules AW001–AW004 implemented with docs pages and Phase 0-consistent wording. AW003 says the measured local outcome was **added latency**, not dropped work.
+- `.pre-commit-hooks.yaml` added. No ruff-plugin claim is made.
+- Docs scaffold added (`mkdocs.yml`, quickstart, how-it-works with sequence diagram, caveats, rules, FAQ).
+
+## Verification totals
+
+- `pytest`: **31 passed** on Python 3.12.16.
+- Coverage on `lambda_afterwork/`: **92%** (target ≥90%).
 - `ruff check src tests`: all checks passed.
-- `mypy --strict src/lambda_afterwork`: no issues.
-- Fake Lambda server (`tests/fake_lambda/`) simulates invoke, response, extension `next`, and the freeze point; CI never calls AWS.
-- Isolation: 1,000 sequential fake/local invocations with different tenant ids; every job saw its own tenant and the registry was empty after each drain.
-- Deadline, crash-in-job, sync/async, local drop, and two-invocation fake extension tests pass.
+- `mypy --strict src/lambda_afterwork`: no issues in 11 source files.
+- Fake Lambda tests cover invoke/response/freeze/deadline, 1,000 tenant-isolation invocations, extension timing, back-to-back release, raising handlers, loop-bound coroutines, and Mangum + FastAPI end-to-end.
 
 ## Risks / open questions
 
-- No real-AWS measurement yet; needs user go-ahead and their AWS profile.
-- Local runner is Python 3.9.6; project target is 3.10–3.13. CI must cover the target matrix. Ruff pyupgrade rules are deliberately off so local syntax stays runnable.
-- Response streaming and SnapStart not measured. Opened AWS blog says response streaming is Node.js/custom-runtime only; Extensions API docs say Lambda Managed Instances cannot register for `INVOKE`. Explicit errors for these cases are planned, not claimed.
-- Phase 2 (FastAPI/Mangum adapter + checker) is next.
+- No real-AWS measurement; needs a real profile name and AWS CLI/SAM available. All AWS cells stay `not measured on AWS`.
+- Python 3.10/3.11/3.13 are CI-only locally; 3.12.16 is the measured local interpreter. Ruff pyupgrade rules remain off so older syntax stays portable.
+- Response streaming, SnapStart, and Managed Instances are not measured; explicit errors are planned, not claimed.
+- Repo is still **PRIVATE**. Public release, TestPyPI/PyPI, AWS deploy, and spend still need explicit approval.
 
 ## Phase status (5 lines)
 
-- done: Phase 1 core (extension, queue, defer, contextvars, deadlines, fake Lambda, 91% coverage)
-- next: Phase 2 FastAPI/Mangum adapter and checker AW001–AW004
-- risks: no AWS run; local Python 3.9 only; streaming/SnapStart unmeasured
-- open questions: authorize real AWS integration run and budget?
-- cost spent: $0.00 (pip packages free; no AWS calls)
+- done: Python 3.12 via uv, CI matrix 3.10–3.13, four requested test groups, Phase 2 adapter + AW001–AW004 checker; 31 tests, 92% coverage
+- next: docs build check, GitHub setup/issues, Checkpoint A, then release only after approval
+- risks: no AWS run (literal `<profile-name>`, no `aws` CLI); streaming/SnapStart unmeasured
+- open questions: provide a real AWS profile for an optional measured run? approve profile-preview push or repo visibility change?
+- cost spent: $0.00 (pip/uv packages free; no AWS calls)
