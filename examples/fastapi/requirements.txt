@@ -1,0 +1,2 @@
+# After Checkpoint B approval, pin the published release here:
+# lambda-afterwork[fastapi]==0.1.0

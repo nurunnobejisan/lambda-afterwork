@@ -1,0 +1,19 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Generic lambda-afterwork FastAPI/Mangum example; no secrets or account IDs.
+
+Resources:
+  AfterworkFastApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: handler.handler
+      Runtime: python3.12
+      Timeout: 30
+      MemorySize: 256
+      Events:
+        TodoApi:
+          Type: Api
+          Properties:
+            Path: /todos
+            Method: post

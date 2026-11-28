@@ -1,0 +1,13 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Generic lambda-afterwork plain-handler example; no secrets or account IDs.
+
+Resources:
+  AfterworkPlainFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: handler.handler
+      Runtime: python3.12
+      Timeout: 30
+      MemorySize: 128
