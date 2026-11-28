@@ -38,6 +38,16 @@ def _orphan_ttl_s() -> float:
         return 60.0
 
 
+def _default_timeout_s() -> Optional[float]:
+    raw = os.environ.get("AFTERWORK_JOB_TIMEOUT_S")
+    if raw is None or raw == "":
+        return None
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return None
+
+
 @dataclass(frozen=True)
 class Job:
     """One deferred call plus the context captured when defer() was called."""
@@ -61,6 +71,7 @@ class InvocationState:
     local_mode: str = "sync"
     inline: bool = False
     max_jobs: int = 100
+    timeout_s: Optional[float] = None
     created_at: float = field(default_factory=time.monotonic)
     jobs: Deque[Job] = field(default_factory=deque)
     sealed: threading.Event = field(default_factory=threading.Event)
@@ -161,9 +172,11 @@ class QueueRegistry:
         on_error: Optional[Callable[[Job, BaseException], None]],
         local_mode: str,
         max_jobs: Optional[int] = None,
+        timeout_s: Optional[float] = None,
     ) -> InvocationState:
         self.reap_orphans()
         limit = _default_max_jobs() if max_jobs is None else max(1, max_jobs)
+        resolved_timeout = _default_timeout_s() if timeout_s is None else max(0.0, timeout_s)
         stale: Optional[InvocationState] = None
         with self._lock:
             stale = self._states.pop(request_id, None)
@@ -176,6 +189,7 @@ class QueueRegistry:
                 local_mode=local_mode,
                 inline=inline,
                 max_jobs=limit,
+                timeout_s=resolved_timeout,
             )
             self._states[request_id] = state
             self._state_cond.notify_all()

@@ -44,6 +44,7 @@ def wrap(
     on_error: Optional[HookError] = None,
     local_mode: str = "sync",
     max_jobs: Optional[int] = None,
+    timeout_s: Optional[float] = None,
 ) -> Callable[..., Any]:
     """Wrap ``Mangum(app)`` so ``Afterwork.defer()`` survives the response.
 
@@ -63,6 +64,7 @@ def wrap(
             on_error=on_error,
             local_mode=local_mode,
             max_jobs=max_jobs,
+            timeout_s=timeout_s,
         ):
             return handler(event, context, *args, **kwargs)
 

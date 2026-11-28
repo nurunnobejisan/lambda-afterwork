@@ -42,12 +42,12 @@ def _finalize(
     if local_mode == "drop":
         _drop_all(request_id, on_dropped or default_on_dropped)
     elif not _is_lambda_env():
-        from .core import drain
+        from .runner import drain
 
         drain(request_id, deadline_ms)
     elif registry.is_inline(request_id):
         LOG.warning("afterwork.inline_fallback request_id=%s", request_id)
-        from .core import drain
+        from .runner import drain
 
         drain(request_id, deadline_ms)
 
@@ -61,6 +61,7 @@ def invocation_scope(
     on_error: Optional[HookError] = None,
     local_mode: str = "sync",
     max_jobs: Optional[int] = None,
+    timeout_s: Optional[float] = None,
 ) -> Iterator[str]:
     """Create, bind, seal, and finalize a single invocation's afterwork queue."""
     if local_mode not in ("sync", "drop"):
@@ -74,6 +75,7 @@ def invocation_scope(
         on_error=on_error,
         local_mode=local_mode,
         max_jobs=max_jobs,
+        timeout_s=timeout_s,
     )
     token = set_invocation(Invocation(request_id=request_id, context=context))
     try:
