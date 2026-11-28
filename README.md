@@ -1,5 +1,17 @@
 # lambda-afterwork
 
+<div align="center">
+
+[![CI](https://img.shields.io/github/actions/workflow/status/nurunnobejisan/lambda-afterwork/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white)](https://github.com/nurunnobejisan/lambda-afterwork/actions/workflows/ci.yml)
+[![Python 3.10–3.13](https://img.shields.io/badge/python-3.10%E2%80%933.13-3776ab?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/nurunnobejisan/lambda-afterwork?style=flat-square&logo=github)](https://github.com/nurunnobejisan/lambda-afterwork/stargazers)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-7c3aed?style=flat-square)](CONTRIBUTING.md)
+
+</div>
+
+**[Docs](docs/index.md)** · **[Contributing](CONTRIBUTING.md)** · **[Report an issue](https://github.com/nurunnobejisan/lambda-afterwork/issues/new/choose)**
+
 **Problem:** work deferred after an AWS Lambda response is silently frozen or lost; Mangum/FastAPI apps make this easy to get wrong.
 
 **Quickstart:**
@@ -137,9 +149,10 @@ One-line rationale: the AWS blog's internal-extension pattern keeps a single dep
 ```bash
 lambda-afterwork check src/
 lambda-afterwork check src/ --json --glob "src/**/*lambda*.py"
+lambda-afterwork check . --exclude "tests/*"          # skip generated or vendored files
 ```
 
-Exit codes: `0` clean, `1` findings, `2` usage error. Suppress a reviewed line with `# afterwork: ignore[AW001]` (or `[ALL]`). Rules:
+Exit codes: `0` clean, `1` findings, `2` usage error (for example, a path that does not exist). Suppress a reviewed line with `# afterwork: ignore[AW001]` (or `[ALL]`). Rules:
 
 - **AW001** — fire-and-forget `create_task`/`ensure_future`/`loop.create_task` (lost in the local fake).
 - **AW002** — `threading.Thread(...).start()` in a handler path (froze until next invocation in the local fake).
