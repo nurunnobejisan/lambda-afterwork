@@ -5,21 +5,29 @@ import functools
 import inspect
 import os
 import time
-import uuid
 from contextvars import copy_context
 from dataclasses import dataclass
-from typing import Any, Callable, List, Optional
+from typing import Any, Callable, Optional
 
-from .context import Invocation, current_invocation, reset_invocation, set_invocation
+from .context import current_invocation
 from .queue import (
     Job,
     default_on_dropped,
     default_on_error,
     registry,
 )
-
-HookDropped = Callable[[Job, str], None]
-HookError = Callable[[Job, BaseException], None]
+from .scope import (
+    HookDropped,
+    HookError,
+    _call_hook,
+    invocation_scope,
+)
+from .scope import (
+    _drop_all as _drop_all,
+)
+from .scope import (
+    _finalize as _finalize,
+)
 
 
 @dataclass(frozen=True)
@@ -70,13 +78,6 @@ def _remaining_ms(job: Job, deadline_ms: Optional[int]) -> Optional[int]:
     return None
 
 
-def _call_hook(hook: Callable[..., None], *args: Any) -> None:
-    try:
-        hook(*args)
-    except Exception as exc:  # pragma: no cover - hooks must never go silent
-        default_on_error(args[0] if args else None, exc)  # type: ignore[arg-type]
-
-
 def drain(request_id: str, deadline_ms: Optional[int] = None) -> DrainResult:
     """Run a sealed queue FIFO. Safe to call from the extension thread."""
     state = registry.pop(request_id)
@@ -113,30 +114,6 @@ def drain(request_id: str, deadline_ms: Optional[int] = None) -> DrainResult:
     return DrainResult(ran, dropped)
 
 
-def _drop_all(request_id: str, on_dropped: HookDropped) -> int:
-    state = registry.pop(request_id)
-    if state is None:
-        return 0
-    jobs: List[Job] = list(state.jobs)
-    for job in jobs:
-        _call_hook(on_dropped, job, "local_mode=drop")
-    return len(jobs)
-
-
-def _finalize(
-    request_id: str,
-    *,
-    local_mode: str,
-    on_dropped: Optional[HookDropped],
-    deadline_ms: Optional[int] = None,
-) -> None:
-    """Finish a sealed invocation locally; on Lambda the extension drains."""
-    if local_mode == "drop":
-        _drop_all(request_id, on_dropped or default_on_dropped)
-    elif not is_lambda_env():
-        drain(request_id, deadline_ms)
-
-
 def after_response(
     func: Optional[Callable[..., Any]] = None,
     *,
@@ -158,37 +135,14 @@ def after_response(
 
         @functools.wraps(handler)
         def wrapped(event: Any, context: Any = None, *args: Any, **kwargs: Any) -> Any:
-            request_id = getattr(context, "aws_request_id", None) or uuid.uuid4().hex
-            registry.create(
-                request_id,
+            with invocation_scope(
+                context,
                 deadline_margin_ms=deadline_margin_ms,
                 on_dropped=on_dropped,
                 on_error=on_error,
                 local_mode=local_mode,
-            )
-            token = set_invocation(Invocation(request_id=request_id, context=context))
-            try:
-                response = handler(event, context, *args, **kwargs)
-            except BaseException:
-                # A failed handler must not strand a queue or block the extension.
-                registry.seal(request_id)
-                reset_invocation(token)
-                _finalize(
-                    request_id,
-                    local_mode=local_mode,
-                    on_dropped=on_dropped,
-                )
-                raise
-
-            registry.seal(request_id)
-            reset_invocation(token)
-            _finalize(
-                request_id,
-                local_mode=local_mode,
-                on_dropped=on_dropped,
-            )
-            # On Lambda the extension drains after /event/next of invocation N.
-            return response
+            ):
+                return handler(event, context, *args, **kwargs)
 
         return wrapped
 

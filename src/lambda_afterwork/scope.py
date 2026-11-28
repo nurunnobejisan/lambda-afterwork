@@ -1,0 +1,78 @@
+"""Shared invocation lifecycle context manager for decorators and adapters."""
+
+import uuid
+from contextlib import contextmanager
+from typing import Any, Callable, Iterator, List, Optional
+
+from .context import Invocation, _is_lambda_env, reset_invocation, set_invocation
+from .queue import Job, default_on_dropped, default_on_error, registry
+
+HookDropped = Callable[[Job, str], None]
+HookError = Callable[[Job, BaseException], None]
+
+
+def _call_hook(hook: Callable[..., None], *args: Any) -> None:
+    try:
+        hook(*args)
+    except Exception as exc:  # pragma: no cover - hooks must never go silent
+        default_on_error(args[0] if args else None, exc)  # type: ignore[arg-type]
+
+
+def _drop_all(request_id: str, on_dropped: HookDropped) -> int:
+    state = registry.pop(request_id)
+    if state is None:
+        return 0
+    jobs: List[Job] = list(state.jobs)
+    for job in jobs:
+        _call_hook(on_dropped, job, "local_mode=drop")
+    return len(jobs)
+
+
+def _finalize(
+    request_id: str,
+    *,
+    local_mode: str,
+    on_dropped: Optional[HookDropped],
+    deadline_ms: Optional[int] = None,
+) -> None:
+    """Finish a sealed invocation locally; on Lambda the extension drains."""
+    if local_mode == "drop":
+        _drop_all(request_id, on_dropped or default_on_dropped)
+    elif not _is_lambda_env():
+        from .core import drain
+
+        drain(request_id, deadline_ms)
+
+
+@contextmanager
+def invocation_scope(
+    context: Any = None,
+    *,
+    deadline_margin_ms: int = 500,
+    on_dropped: Optional[HookDropped] = None,
+    on_error: Optional[HookError] = None,
+    local_mode: str = "sync",
+) -> Iterator[str]:
+    """Create, bind, seal, and finalize a single invocation's afterwork queue."""
+    if local_mode not in ("sync", "drop"):
+        raise ValueError("local_mode must be 'sync' or 'drop'")
+
+    request_id = getattr(context, "aws_request_id", None) or uuid.uuid4().hex
+    registry.create(
+        request_id,
+        deadline_margin_ms=deadline_margin_ms,
+        on_dropped=on_dropped,
+        on_error=on_error,
+        local_mode=local_mode,
+    )
+    token = set_invocation(Invocation(request_id=request_id, context=context))
+    try:
+        yield request_id
+    finally:
+        registry.seal(request_id)
+        reset_invocation(token)
+        _finalize(
+            request_id,
+            local_mode=local_mode,
+            on_dropped=on_dropped,
+        )

@@ -7,12 +7,11 @@ stdlib-only; the ``[fastapi]`` extra is for the applications that use it.
 """
 
 import functools
-import uuid
 from typing import Any, Callable, Optional
 
-from ..context import Invocation, current_invocation, reset_invocation, set_invocation
-from ..core import _finalize, defer
-from ..queue import registry
+from ..context import current_invocation
+from ..core import defer
+from ..scope import invocation_scope
 
 HookDropped = Callable[[Any, str], None]
 HookError = Callable[[Any, BaseException], None]
@@ -54,27 +53,14 @@ def wrap(
 
     @functools.wraps(handler)
     def wrapped(event: Any, context: Any = None, *args: Any, **kwargs: Any) -> Any:
-        request_id = getattr(context, "aws_request_id", None) or uuid.uuid4().hex
-        registry.create(
-            request_id,
+        with invocation_scope(
+            context,
             deadline_margin_ms=deadline_margin_ms,
             on_dropped=on_dropped,
             on_error=on_error,
             local_mode=local_mode,
-        )
-        token = set_invocation(Invocation(request_id=request_id, context=context))
-        try:
-            response = handler(event, context, *args, **kwargs)
-        except BaseException:
-            registry.seal(request_id)
-            reset_invocation(token)
-            _finalize(request_id, local_mode=local_mode, on_dropped=on_dropped)
-            raise
-
-        registry.seal(request_id)
-        reset_invocation(token)
-        _finalize(request_id, local_mode=local_mode, on_dropped=on_dropped)
-        return response
+        ):
+            return handler(event, context, *args, **kwargs)
 
     if app is not None:
         wrapped.afterwork_app = app  # type: ignore[attr-defined]
