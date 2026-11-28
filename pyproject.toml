@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lambda-afterwork"
+version = "0.1.0.dev0"
+description = "Run work after the Lambda response is returned, with a checker for patterns that lose it."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Nurunnobe Jisan" }]
+dependencies = []
+
+[project.optional-dependencies]
+fastapi = ["fastapi>=0.100", "mangum>=0.17"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+# Keep syntax runnable on the local Python 3.9 checker while the package targets 3.10+,
+# so we deliberately do not enable pyupgrade (UP).
+select = ["E", "F", "I", "B"]
+
+[tool.mypy]
+strict = true
+python_version = "3.10"
+mypy_path = "src"
