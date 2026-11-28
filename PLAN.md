@@ -92,6 +92,7 @@ Non-obvious choices, in maintainer-sized words:
 - `bench/README.md` records that no real AWS latency numbers exist; `bench/phase0_results.json` was replaced by labelled local evidence in `docs/evidence/phase0-local.json`.
 - `launch/` contains write-only release notes, blog draft, social drafts, and checkpoint checklists. Nothing has been posted or published.
 - Blog draft leads with local measured facts only. It does **not** claim the N → N+1 cross-invocation finding, p50/p95, or `PostRuntimeExtensionsDuration` because no AWS run occurred.
+- Checkpoint A verification: gitleaks 8.30.1 scanned 14 commits — **no leaks found**. The tracked-file name scan found only three statements of absence in `PLAN.md`, `README.md`, and `examples/README.md`; no employer/client names. Details: `launch/checkpoint-a.md`.
 - Checkpoint A repo content is ready; the visibility-change phrase `make it public` has not been given.
 
 ## GitHub setup (28 Nov 2026)
