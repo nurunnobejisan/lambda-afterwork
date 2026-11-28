@@ -81,6 +81,15 @@ Non-obvious choices, in maintainer-sized words:
 - `mypy --strict src/lambda_afterwork`: no issues in 11 source files.
 - Fake Lambda tests cover invoke/response/freeze/deadline, 1,000 tenant-isolation invocations, extension timing, back-to-back release, raising handlers, loop-bound coroutines, and Mangum + FastAPI end-to-end.
 
+## GitHub setup (28 Nov 2026)
+
+- Repo remains **PRIVATE**; `gh repo view --json visibility,nameWithOwner` returns `PRIVATE`. No visibility edit was requested or made.
+- Topics added: `aws-lambda`, `serverless`, `fastapi`, `mangum`, `python`, `background-tasks`, `lambda-extensions`, `linter`, `flake8-plugin`.
+- Labels: `good first issue`, `help wanted`, `rule-request`, `false-positive`, `docs`, `bug` (plus existing defaults).
+- Milestones: `v0.1`, `v0.2`, `v1.0`.
+- 8 issues opened, including 4 `good first issue` items (checker case, false-positive docs, example, error message).
+- Dependabot config and CodeQL workflow added. Secret scanning / push protection API returned HTTP 422: **not available for this private repository**; revisit only after an approved public state.
+
 ## Risks / open questions
 
 - No real-AWS measurement; needs a real profile name and AWS CLI/SAM available. All AWS cells stay `not measured on AWS`.
@@ -91,7 +100,7 @@ Non-obvious choices, in maintainer-sized words:
 ## Phase status (5 lines)
 
 - done: Python 3.12 via uv, CI matrix 3.10–3.13, four requested test groups, Phase 2 adapter + AW001–AW004 checker; 31 tests, 92% coverage
-- next: docs build check, GitHub setup/issues, Checkpoint A, then release only after approval
+- next: Checkpoint A (README, Phase 0 table, full-history gitleaks, no-client-name grep), then release only after approval
 - risks: no AWS run (literal `<profile-name>`, no `aws` CLI); streaming/SnapStart unmeasured
 - open questions: provide a real AWS profile for an optional measured run? approve profile-preview push or repo visibility change?
 - cost spent: $0.00 (pip/uv packages free; no AWS calls)
