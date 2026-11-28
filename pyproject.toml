@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lambda-afterwork"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Run work after the Lambda response is returned, with a checker for patterns that lose it."
 readme = "README.md"
 requires-python = ">=3.10"
