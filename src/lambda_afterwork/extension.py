@@ -119,6 +119,8 @@ def start_default() -> Optional[Extension]:
         except Exception as exc:
             raise RuntimeError(
                 "lambda-afterwork could not register its internal extension during Lambda Init. "
-                "Registration is only accepted during Init; check AWS_LAMBDA_RUNTIME_API access."
+                "Registration is only accepted during Init. If you import lambda_afterwork "
+                "inside the handler function, move the import to the top level of the handler "
+                "module. Check AWS_LAMBDA_RUNTIME_API access if the import is already there."
             ) from exc
     return _default_extension
