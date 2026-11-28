@@ -1,6 +1,7 @@
 """``lambda-afterwork check`` command line interface."""
 
 import argparse
+import fnmatch
 import json
 import sys
 from pathlib import Path
@@ -8,26 +9,44 @@ from typing import List, Optional, Sequence
 
 from .rules import Finding, check_source
 
+SKIPPED_DIR_PARTS = {".git", ".venv", ".venv312", "__pycache__"}
 
-def collect_paths(paths: Sequence[str]) -> List[Path]:
+
+def missing_paths(paths: Sequence[str]) -> List[str]:
+    """Return inputs that are neither a file nor a directory."""
+    return [raw for raw in paths if not Path(raw).exists()]
+
+
+def _excluded(path: Path, patterns: Sequence[str]) -> bool:
+    return any(
+        fnmatch.fnmatch(path.name, pattern) or fnmatch.fnmatch(path.as_posix(), pattern)
+        for pattern in patterns
+    )
+
+
+def collect_paths(paths: Sequence[str], excludes: Sequence[str] = ()) -> List[Path]:
     collected: List[Path] = []
     for raw in paths:
         path = Path(raw)
         if path.is_file():
-            collected.append(path)
+            if not _excluded(path, excludes):
+                collected.append(path)
             continue
         if path.is_dir():
             for candidate in sorted(path.rglob("*.py")):
-                skipped = {".git", ".venv", ".venv312", "__pycache__"}
-                if any(part in skipped for part in candidate.parts):
+                if any(part in SKIPPED_DIR_PARTS for part in candidate.parts):
+                    continue
+                if _excluded(candidate, excludes):
                     continue
                 collected.append(candidate)
     return collected
 
 
-def check_paths(paths: Sequence[str], globs: Sequence[str] = ()) -> List[Finding]:
+def check_paths(
+    paths: Sequence[str], globs: Sequence[str] = (), excludes: Sequence[str] = ()
+) -> List[Finding]:
     findings: List[Finding] = []
-    for path in collect_paths(paths):
+    for path in collect_paths(paths, excludes):
         try:
             source = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
@@ -48,13 +67,24 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="treat matching files as Lambda code (repeatable)",
     )
+    check.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        help="skip matching file names or paths (repeatable)",
+    )
     check.add_argument("--quiet", action="store_true", help="suppress clean summaries")
     return parser
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
-    findings = check_paths(args.paths, args.glob)
+    absent = missing_paths(args.paths)
+    if absent:
+        print("error: path not found: " + ", ".join(absent), file=sys.stderr)
+        return 2
+
+    findings = check_paths(args.paths, args.glob, args.exclude)
 
     if args.json:
         print(json.dumps([finding.as_dict() for finding in findings], indent=2))
