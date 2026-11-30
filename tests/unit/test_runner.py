@@ -143,7 +143,7 @@ def test_nested_create_task_and_gather_drained_within_budget() -> None:
         seen.append(label)
 
     async def parent() -> None:
-        asyncio.create_task(child("nested-task"))
+        asyncio.create_task(child("nested-task"))  # noqa: AW001
         await asyncio.gather(child("gather-1"), child("gather-2"))
 
     @after_response(timeout_s=1.0)
@@ -166,7 +166,7 @@ def test_nested_create_task_timeout_triggers_on_timeout_and_on_dropped(caplog) -
         finished.append("done")
 
     async def parent() -> None:
-        asyncio.create_task(slow_child())
+        asyncio.create_task(slow_child())  # noqa: AW001
 
     @after_response(
         drain_buffer_ms=200,

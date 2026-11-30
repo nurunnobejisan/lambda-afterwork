@@ -145,7 +145,7 @@ def test_background_tasks_intercepted_after_response_under_mangum(monkeypatch) -
         events.append(
             ("route", afterwork.request_id, threading.current_thread().name, time.monotonic())
         )
-        bg.add_task(bg_email, afterwork.request_id)
+        bg.add_task(bg_email, afterwork.request_id)  # noqa: AW003
         return {"ok": True}
 
     handler = mangum_wrap(Mangum(app, lifespan="off"), app)
@@ -177,7 +177,7 @@ def test_afterwork_middleware_with_background_tasks_locally() -> None:
 
     @app.post("/todos")
     async def create(bg: BackgroundTasks) -> dict:
-        bg.add_task(lambda: ran.append("mw-bg"))
+        bg.add_task(lambda: ran.append("mw-bg"))  # noqa: AW003
         return {"ok": True}
 
     handler = wrap(Mangum(app, lifespan="off"), app)
