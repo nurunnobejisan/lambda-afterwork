@@ -1,5 +1,7 @@
 """``lambda-afterwork check`` command line interface."""
 
+from __future__ import annotations
+
 import argparse
 import json
 import sys
@@ -43,6 +45,12 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("paths", nargs="+", help="files or directories to scan")
     check.add_argument("--json", action="store_true", help="emit JSON instead of text")
     check.add_argument(
+        "--format",
+        choices=("text", "json", "github"),
+        default="text",
+        help="output format (text, json, or github annotations)",
+    )
+    check.add_argument(
         "--glob",
         action="append",
         default=[],
@@ -55,9 +63,21 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     findings = check_paths(args.paths, args.glob)
+    fmt = "json" if args.json else args.format
 
-    if args.json:
+    if fmt == "json":
         print(json.dumps([finding.as_dict() for finding in findings], indent=2))
+    elif fmt == "github":
+        for finding in findings:
+            print(
+                "::warning file={0},line={1},col={2},title={3}::{3}: {4}".format(
+                    finding.path,
+                    finding.line,
+                    finding.col + 1,
+                    finding.code,
+                    finding.message,
+                )
+            )
     elif findings:
         for finding in findings:
             print("{0}:{1}:{2}: {3}: {4}".format(

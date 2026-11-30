@@ -210,10 +210,53 @@ def test_flake8_plugin_reads_file_when_lines_are_missing(tmp_path) -> None:
     path.write_text(SOURCE, encoding="utf-8")
     checker = AWChecker(ast.parse(SOURCE), str(path), None)
     messages = [message for _, _, message, _ in checker.run()]
-    assert MESSAGES["AW002"] in messages
+    assert any(m.startswith("AW002 ") and MESSAGES["AW002"] in m for m in messages)
 
 
 def test_flake8_plugin_yields_findings() -> None:
     checker = AWChecker(ast.parse(SOURCE), "app.py", SOURCE.splitlines(keepends=True))
     messages = [message for _, _, message, _ in checker.run()]
-    assert MESSAGES["AW003"] in messages
+    assert any(m.startswith("AW003 ") and MESSAGES["AW003"] in m for m in messages)
+
+
+def test_noqa_suppression_works_in_cli_and_flake8() -> None:
+    source = """\
+import asyncio
+from mangum import Mangum
+
+async def work():
+    return None
+
+def handler(event, context):
+    asyncio.create_task(work())  # noqa: AW001
+    return {"ok": True}
+"""
+    assert _codes(source) == []
+    checker = AWChecker(ast.parse(source), "app.py", source.splitlines(keepends=True))
+    assert list(checker.run()) == []
+
+
+def test_cli_github_annotations_format(tmp_path, capsys) -> None:
+    bad = tmp_path / "bad.py"
+    bad.write_text(SOURCE, encoding="utf-8")
+    assert main(["check", str(bad), "--format", "github"]) == 1
+    out = capsys.readouterr().out
+    assert "::warning file=" in out
+    assert "title=AW001::AW001:" in out
+
+
+def test_aw004_executor_shutdown_wait_true_is_not_flagged() -> None:
+    source = """\
+from concurrent.futures import ThreadPoolExecutor
+from mangum import Mangum
+
+def work():
+    return 1
+
+def handler(event, context):
+    executor = ThreadPoolExecutor()
+    executor.submit(work)
+    executor.shutdown(wait=True)
+    return {"ok": True}
+"""
+    assert _codes(source) == []

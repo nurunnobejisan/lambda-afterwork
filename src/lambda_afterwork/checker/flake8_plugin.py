@@ -1,5 +1,7 @@
 """Flake8 plugin exposing AW001-AW004 under the ``AW`` prefix."""
 
+from __future__ import annotations
+
 from pathlib import Path
 from typing import Any, Iterator, List, Optional, Sequence, Tuple
 
@@ -27,4 +29,9 @@ class AWChecker:
 
     def run(self) -> Iterator[Tuple[int, int, str, Any]]:
         for finding in self.findings:
-            yield finding.line, finding.col + 1, finding.message, type(self)
+            yield (
+                finding.line,
+                finding.col + 1,
+                "{0} {1}".format(finding.code, finding.message),
+                type(self),
+            )
