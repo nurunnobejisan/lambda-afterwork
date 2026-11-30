@@ -20,9 +20,10 @@ Local fake measurements from `bench/phase0_repro.py`, regenerated on **Python 3.
 | Pattern | AWS benchmark | local fake (models freeze by design; not evidence of Lambda behaviour) | Evidence |
 | --- | --- | --- | --- |
 | Plain handler: `threading.Thread(...).start()` | coming in v0.1 | delayed until next invocation (thaw) | reproducer; AWS blog documents the freeze |
-| Mangum + FastAPI: `asyncio.create_task()` fire-and-forget | coming in v0.1 | lost (never completed) | reproducer; Python RIC issue #113 |
-| Mangum + FastAPI: Starlette `BackgroundTasks.add_task()` | coming in v0.1 | runs before response returned (adds latency) | reproducer; FastAPI discussion #7714 |
+| Mangum + FastAPI: `asyncio.create_task()` fire-and-forget | coming in v0.1 | lost (`10/10` dropped, `0.08 ms` p50) | `bench/latency_and_drop_benchmark.py`; Python RIC issue #113 |
+| Mangum + FastAPI: Starlette `BackgroundTasks.add_task()` | coming in v0.1 | runs before response (`0/10` dropped, `27.18 ms` p50) | `bench/latency_and_drop_benchmark.py`; FastAPI discussion #7714 |
 | Mangum + FastAPI: daemon thread | coming in v0.1 | delayed until next invocation (thaw) | reproducer; AWS blog documents the freeze |
+| **Mangum + FastAPI: `lambda-afterwork` extension drain** | coming in v0.1 | **drained post-response (`0/10` dropped, `0.68 ms` p50)** | `bench/latency_and_drop_benchmark.py` (10 iterations, 25 ms task) |
 
 The 10-line problem demo (generic todo API, no client/employer data):
 
