@@ -15,6 +15,7 @@ LOG = logging.getLogger("lambda_afterwork")
 HookDropped = Callable[[Job, str], None]
 HookError = Callable[[Job, BaseException], None]
 HookTimeout = Callable[[Job, float], None]
+HookOffload = Callable[[Job, int], None]
 
 
 def _call_hook(hook: Callable[..., None], *args: Any) -> None:
@@ -64,6 +65,8 @@ def invocation_scope(
     on_dropped: Optional[HookDropped] = None,
     on_error: Optional[HookError] = None,
     on_timeout: Optional[HookTimeout] = None,
+    on_offload: Optional[HookOffload] = None,
+    offload_threshold_ms: Optional[int] = None,
     local_mode: str = "sync",
     max_jobs: Optional[int] = None,
     timeout_s: Optional[float] = None,
@@ -80,6 +83,8 @@ def invocation_scope(
         on_dropped=on_dropped,
         on_error=on_error,
         on_timeout=on_timeout,
+        on_offload=on_offload,
+        offload_threshold_ms=offload_threshold_ms,
         local_mode=local_mode,
         max_jobs=max_jobs,
         timeout_s=timeout_s,

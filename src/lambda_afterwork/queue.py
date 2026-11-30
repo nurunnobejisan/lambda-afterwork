@@ -71,6 +71,8 @@ class InvocationState:
     on_dropped: Optional[Callable[[Job, str], None]] = None
     on_error: Optional[Callable[[Job, BaseException], None]] = None
     on_timeout: Optional[Callable[[Job, float], None]] = None
+    on_offload: Optional[Callable[[Job, int], None]] = None
+    offload_threshold_ms: Optional[int] = None
     local_mode: str = "sync"
     inline: bool = False
     max_jobs: int = 100
@@ -177,6 +179,8 @@ class QueueRegistry:
         max_jobs: Optional[int] = None,
         timeout_s: Optional[float] = None,
         on_timeout: Optional[Callable[[Job, float], None]] = None,
+        on_offload: Optional[Callable[[Job, int], None]] = None,
+        offload_threshold_ms: Optional[int] = None,
     ) -> InvocationState:
         self.reap_orphans()
         limit = _default_max_jobs() if max_jobs is None else max(1, max_jobs)
@@ -191,6 +195,8 @@ class QueueRegistry:
                 on_dropped=on_dropped,
                 on_error=on_error,
                 on_timeout=on_timeout,
+                on_offload=on_offload,
+                offload_threshold_ms=offload_threshold_ms,
                 local_mode=local_mode,
                 inline=inline,
                 max_jobs=limit,

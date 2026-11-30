@@ -13,7 +13,7 @@ from .queue import Job, registry
 from .runner import DrainResult as DrainResult
 from .runner import _remaining_ms as _remaining_ms
 from .runner import drain as drain
-from .scope import HookDropped, HookError, HookTimeout, invocation_scope
+from .scope import HookDropped, HookError, HookOffload, HookTimeout, invocation_scope
 from .scope import _call_hook as _call_hook
 from .scope import (
     _drop_all as _drop_all,
@@ -63,6 +63,8 @@ def after_response(
     on_dropped: Optional[HookDropped] = None,
     on_error: Optional[HookError] = None,
     on_timeout: Optional[HookTimeout] = None,
+    on_offload: Optional[HookOffload] = None,
+    offload_threshold_ms: Optional[int] = None,
     local_mode: str = "sync",
     max_jobs: Optional[int] = None,
     timeout_s: Optional[float] = None,
@@ -92,6 +94,8 @@ def after_response(
                     on_dropped=on_dropped,
                     on_error=on_error,
                     on_timeout=on_timeout,
+                    on_offload=on_offload,
+                    offload_threshold_ms=offload_threshold_ms,
                     local_mode=local_mode,
                     max_jobs=max_jobs,
                     timeout_s=timeout_s,
@@ -109,6 +113,8 @@ def after_response(
                 on_dropped=on_dropped,
                 on_error=on_error,
                 on_timeout=on_timeout,
+                on_offload=on_offload,
+                offload_threshold_ms=offload_threshold_ms,
                 local_mode=local_mode,
                 max_jobs=max_jobs,
                 timeout_s=timeout_s,

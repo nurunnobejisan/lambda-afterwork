@@ -22,6 +22,7 @@ LOG = logging.getLogger("lambda_afterwork")
 class DrainResult:
     ran: int
     dropped: int
+    offloaded: int = 0
 
 
 def _remaining_ms(job: Job, deadline_ms: Optional[int]) -> Optional[int]:
@@ -168,9 +169,31 @@ def drain(request_id: str, deadline_ms: Optional[int] = None) -> DrainResult:
     on_error = state.on_error or default_on_error
     ran = 0
     dropped = 0
+    offloaded = 0
 
     for job in list(state.jobs):
         remaining = _remaining_ms(job, deadline_ms)
+        if state.on_offload is not None and remaining is not None:
+            offload_threshold = (
+                state.offload_threshold_ms
+                if state.offload_threshold_ms is not None
+                else state.deadline_margin_ms
+            )
+            if remaining <= offload_threshold:
+                LOG.warning(
+                    json.dumps(
+                        {
+                            "event": "afterwork.offload",
+                            "fn": getattr(job.fn, "__name__", repr(job.fn)),
+                            "remaining_ms": remaining,
+                            "threshold_ms": offload_threshold,
+                        }
+                    )
+                )
+                _call_hook(state.on_offload, job, remaining)
+                offloaded += 1
+                continue
+
         if remaining is not None and remaining <= state.deadline_margin_ms:
             reason = "deadline: {0}ms <= margin {1}ms".format(remaining, state.deadline_margin_ms)
             LOG.warning(
@@ -209,4 +232,4 @@ def drain(request_id: str, deadline_ms: Optional[int] = None) -> DrainResult:
         except BaseException as exc:
             _call_hook(on_error, job, exc)
 
-    return DrainResult(ran, dropped)
+    return DrainResult(ran, dropped, offloaded)
