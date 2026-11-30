@@ -21,10 +21,11 @@ jobs:
           enable-cache: true
       - run: uv python install ${{ matrix.python-version }}
       - run: uv venv .venv --python ${{ matrix.python-version }}
-      - run: uv pip install --python .venv/bin/python -e ".[fastapi]" pytest pytest-cov ruff mypy
+      - run: uv pip install --python .venv/bin/python -e ".[fastapi]" pytest pytest-cov ruff mypy flake8
       - run: .venv/bin/python -m pytest -q --cov=lambda_afterwork --cov-report=term-missing
       - run: .venv/bin/ruff check src tests
       - run: .venv/bin/mypy --strict src/lambda_afterwork
+      - run: .venv/bin/flake8 --select=AW src tests
 
   docs:
     name: docs build
