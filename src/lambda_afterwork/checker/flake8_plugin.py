@@ -1,5 +1,7 @@
 """Flake8 plugin exposing AW001-AW004 under the ``AW`` prefix."""
 
+from __future__ import annotations
+
 from pathlib import Path
 from typing import Any, Iterator, List, Optional, Sequence, Tuple
 

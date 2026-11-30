@@ -58,14 +58,18 @@ def test_raising_handler_seals_drains_and_extension_releases_within_50ms(monkeyp
 
 
 def test_empty_and_unwrapped_invocations_release_immediately(monkeypatch) -> None:
-    @after_response
-    def wrapped(event, context):
-        return {"ok": True}
-
     def unwrapped(event, context):
         return {"ok": True}
 
-    for request_id, handler in [("empty", wrapped), ("unwrapped", unwrapped)]:
+    def make_wrapped():
+        @after_response
+        def wrapped(event, context):
+            return {"ok": True}
+
+        return wrapped
+
+    for request_id, factory in [("unwrapped", lambda: unwrapped), ("empty", make_wrapped)]:
+        handler = factory()
         with fake_lambda() as server:
             extension = _start_extension(server, monkeypatch)
             try:

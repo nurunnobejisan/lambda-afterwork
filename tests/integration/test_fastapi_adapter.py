@@ -3,11 +3,13 @@ import time
 from contextvars import ContextVar
 
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import BackgroundTasks, Depends, FastAPI
 from mangum import Mangum
 
 from lambda_afterwork import Extension, registry
 from lambda_afterwork.adapters.fastapi import Afterwork, wrap
+from lambda_afterwork.fastapi import AfterworkMiddleware
+from lambda_afterwork.mangum import wrap as mangum_wrap
 from tests.fake_lambda import fake_lambda
 
 tenant = ContextVar("tenant", default="none")
@@ -127,3 +129,99 @@ def test_fastapi_mangum_fake_end_to_end(monkeypatch) -> None:
             assert len(registry) == 0
         finally:
             extension.stop()
+
+
+def test_background_tasks_intercepted_after_response_under_mangum(monkeypatch) -> None:
+    import threading
+
+    events: list[tuple[str, str, str, float]] = []
+    app = FastAPI()
+
+    async def bg_email(rid: str) -> None:
+        events.append(("bg-run", rid, threading.current_thread().name, time.monotonic()))
+
+    @app.post("/todos")
+    async def create(bg: BackgroundTasks, afterwork: Afterwork = Depends(Afterwork)) -> dict:  # noqa: B008
+        events.append(
+            ("route", afterwork.request_id, threading.current_thread().name, time.monotonic())
+        )
+        bg.add_task(bg_email, afterwork.request_id)  # noqa: AW003
+        return {"ok": True}
+
+    handler = mangum_wrap(Mangum(app, lifespan="off"), app)
+
+    with fake_lambda() as server:
+        monkeypatch.setenv("AWS_LAMBDA_RUNTIME_API", server.endpoint)
+        extension = Extension(server.endpoint).start()
+        try:
+            deadline_ms = int(time.time() * 1000) + 5000
+            server.invoke("bg-req", api_event("bg-req"), deadline_ms)
+            event = server.runtime_next()
+            response = handler(event, FakeContext("bg-req", deadline_ms))
+            assert response["statusCode"] == 200
+            server.post_response("bg-req", response)
+            assert server.wait_extension_done(5)
+            assert [(r[0], r[1]) for r in events] == [("route", "bg-req"), ("bg-run", "bg-req")]
+            assert events[0][2] != "lambda-afterwork-extension"
+            assert events[1][2] == "lambda-afterwork-extension"
+            assert events[1][3] > events[0][3]
+            assert len(registry) == 0
+        finally:
+            extension.stop()
+
+
+def test_afterwork_middleware_with_background_tasks_locally() -> None:
+    ran: list[str] = []
+    app = FastAPI()
+    app.add_middleware(AfterworkMiddleware)
+
+    @app.post("/todos")
+    async def create(bg: BackgroundTasks) -> dict:
+        bg.add_task(lambda: ran.append("mw-bg"))  # noqa: AW003
+        return {"ok": True}
+
+    handler = wrap(Mangum(app, lifespan="off"), app)
+    response = handler(api_event(), FakeContext("mw-req", int(time.time() * 1000) + 5000))
+    assert response["statusCode"] == 200
+    assert ran == ["mw-bg"]
+    assert len(registry) == 0
+
+
+def test_offload_hook_forwards_when_remaining_below_threshold(monkeypatch) -> None:
+    ran: list[str] = []
+    offloaded: list[tuple[str, int]] = []
+    app = FastAPI()
+
+    def heavy_task(label: str) -> None:
+        ran.append(label)
+
+    @app.post("/todos")
+    async def create(afterwork: Afterwork = Depends(Afterwork)) -> dict:  # noqa: B008
+        afterwork.defer(heavy_task, "task-1")
+        return {"ok": True}
+
+    handler = wrap(
+        Mangum(app, lifespan="off"),
+        app,
+        offload_threshold_ms=2000,
+        on_offload=lambda job, rem_ms: offloaded.append((job.args[0], rem_ms)),
+    )
+
+    with fake_lambda() as server:
+        monkeypatch.setenv("AWS_LAMBDA_RUNTIME_API", server.endpoint)
+        extension = Extension(server.endpoint).start()
+        try:
+            deadline_ms = int(time.time() * 1000) + 800
+            server.invoke("offload-req", api_event("offload-req"), deadline_ms)
+            event = server.runtime_next()
+            response = handler(event, FakeContext("offload-req", deadline_ms))
+            server.post_response("offload-req", response)
+            assert server.wait_extension_done(5)
+        finally:
+            extension.stop()
+
+    assert ran == []
+    assert len(offloaded) == 1
+    assert offloaded[0][0] == "task-1"
+    assert offloaded[0][1] <= 2000
+    assert len(registry) == 0

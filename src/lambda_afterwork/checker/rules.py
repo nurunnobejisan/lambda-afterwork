@@ -1,7 +1,10 @@
 """AW001-AW004 rules, scoped to modules that look like Lambda code."""
 
+from __future__ import annotations
+
 import ast
 import fnmatch
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Sequence, Set
@@ -70,6 +73,9 @@ def _is_lambda_module(tree: ast.Module, path: str, globs: Sequence[str]) -> bool
     )
 
 
+_NOQA_RE = re.compile(r"#\s*noqa(?::\s*([A-Za-z0-9_,\s]+))?")
+
+
 def _suppressed(lines: Sequence[str], line: int, code: str) -> bool:
     for index in (line - 1, line - 2):
         if index < 0 or index >= len(lines):
@@ -79,6 +85,15 @@ def _suppressed(lines: Sequence[str], line: int, code: str) -> bool:
             return True
         if "afterwork: ignore[ALL]" in text:
             return True
+        if index == line - 1:
+            match = _NOQA_RE.search(text)
+            if match is not None:
+                codes_raw = match.group(1)
+                if codes_raw is None:
+                    return True
+                codes = {c.strip() for c in codes_raw.split(",") if c.strip()}
+                if code in codes:
+                    return True
     return False
 
 
@@ -146,6 +161,7 @@ class _ScopeChecker:
         self.thread_vars: Set[str] = set()
         self.joined_thread_vars: Set[str] = set()
         self.executor_vars: Set[str] = set()
+        self.shutdown_executor_vars: Set[str] = set()
         self._collect_evidence()
 
     def _collect_evidence(self) -> None:
@@ -176,6 +192,15 @@ class _ScopeChecker:
                         self.waited.add(node.func.value.id)
                     if node.func.attr == "join" and isinstance(node.func.value, ast.Name):
                         self.joined_thread_vars.add(node.func.value.id)
+                    if node.func.attr == "shutdown" and isinstance(node.func.value, ast.Name):
+                        wait_false = any(
+                            kw.arg == "wait"
+                            and isinstance(kw.value, ast.Constant)
+                            and kw.value.value is False
+                            for kw in node.keywords
+                        )
+                        if not wait_false:
+                            self.shutdown_executor_vars.add(node.func.value.id)
                 if _dotted_name(node.func) in _OBSERVER_CALLS:
                     arguments = list(node.args) + [kw.value for kw in node.keywords]
                     for argument in arguments:
@@ -233,9 +258,20 @@ class _ScopeChecker:
         is_submit = isinstance(call.func, ast.Attribute) and call.func.attr == "submit"
         submit_value = call.func.value if isinstance(call.func, ast.Attribute) else None
         is_submit = is_submit and (
-            (isinstance(submit_value, ast.Name) and submit_value.id in self.executor_vars)
+            (
+                isinstance(submit_value, ast.Name)
+                and submit_value.id in self.executor_vars
+                and submit_value.id not in self.shutdown_executor_vars
+            )
             or (isinstance(submit_value, ast.Call) and _is_executor_call(submit_value))
-            or (submit_value is not None and "executor" in _dotted_name(submit_value).lower())
+            or (
+                submit_value is not None
+                and "executor" in _dotted_name(submit_value).lower()
+                and not (
+                    isinstance(submit_value, ast.Name)
+                    and submit_value.id in self.shutdown_executor_vars
+                )
+            )
         )
         if is_submit and self._unobserved(call, "AW004"):
             return "AW004"

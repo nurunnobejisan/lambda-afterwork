@@ -6,7 +6,7 @@ import pytest
 
 from lambda_afterwork import after_response, defer, drain, registry
 from lambda_afterwork.core import _call_hook, _remaining_ms
-from lambda_afterwork.queue import Job, default_on_error
+from lambda_afterwork.queue import Job
 
 
 class _Context:
@@ -41,23 +41,17 @@ def test_context_getter_is_used_when_no_event_deadline() -> None:
     assert _remaining_ms(_job(_Context(750)), None) == 750
 
 
-def test_malformed_context_deadline_reports_error_and_returns_none() -> None:
+def test_malformed_context_deadline_reports_error_and_returns_none(monkeypatch) -> None:
     errors: list[BaseException] = []
 
     def on_error(job: Job, exc: BaseException) -> None:
         errors.append(exc)
 
-    original = default_on_error
-    try:
-        # _remaining_ms uses the module-level hook through the job's invocation
-        # state in normal use; here we assert the defensive path stays quiet.
-        from lambda_afterwork import core
+    from lambda_afterwork import runner
 
-        core.default_on_error = on_error
-        assert _remaining_ms(_job(_Context("nope")), None) is None
-        assert len(errors) == 1
-    finally:
-        core.default_on_error = original
+    monkeypatch.setattr(runner, "default_on_error", on_error)
+    assert _remaining_ms(_job(_Context("nope")), None) is None
+    assert len(errors) == 1
 
 
 def test_draining_unknown_request_id_is_a_noop() -> None:
@@ -65,7 +59,9 @@ def test_draining_unknown_request_id_is_a_noop() -> None:
     assert (result.ran, result.dropped) == (0, 0)
 
 
-def test_duplicate_request_id_is_rejected() -> None:
+def test_duplicate_request_id_replaces_stale_state(caplog) -> None:
+    import logging
+
     def create() -> None:
         registry.create(
             "dup", deadline_margin_ms=1, on_dropped=None, on_error=None, local_mode="sync"
@@ -73,8 +69,9 @@ def test_duplicate_request_id_is_rejected() -> None:
 
     create()
     try:
-        with pytest.raises(RuntimeError, match="duplicate"):
+        with caplog.at_level(logging.WARNING, logger="lambda_afterwork"):
             create()
+        assert "afterwork.stale_state_replaced" in caplog.text
     finally:
         registry.clear("dup")
 

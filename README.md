@@ -34,9 +34,10 @@ Local fake measurements from `bench/phase0_repro.py`, regenerated on **Python 3.
 | Pattern | AWS benchmark | local fake (models freeze by design; not evidence of Lambda behaviour) | Evidence |
 | --- | --- | --- | --- |
 | Plain handler: `threading.Thread(...).start()` | coming in v0.1 | delayed until next invocation (thaw) | reproducer; AWS blog documents the freeze |
-| Mangum + FastAPI: `asyncio.create_task()` fire-and-forget | coming in v0.1 | lost (never completed) | reproducer; Python RIC issue #113 |
-| Mangum + FastAPI: Starlette `BackgroundTasks.add_task()` | coming in v0.1 | runs before response returned (adds latency) | reproducer; FastAPI discussion #7714 |
+| Mangum + FastAPI: `asyncio.create_task()` fire-and-forget | coming in v0.1 | lost (`10/10` dropped, `0.08 ms` p50) | `bench/latency_and_drop_benchmark.py`; Python RIC issue #113 |
+| Mangum + FastAPI: Starlette `BackgroundTasks.add_task()` | coming in v0.1 | runs before response (`0/10` dropped, `27.18 ms` p50) | `bench/latency_and_drop_benchmark.py`; FastAPI discussion #7714 |
 | Mangum + FastAPI: daemon thread | coming in v0.1 | delayed until next invocation (thaw) | reproducer; AWS blog documents the freeze |
+| **Mangum + FastAPI: `lambda-afterwork` extension drain** | coming in v0.1 | **drained post-response (`0/10` dropped, `0.68 ms` p50)** | `bench/latency_and_drop_benchmark.py` (10 iterations, 25 ms task) |
 
 The 10-line problem demo (generic todo API, no client/employer data):
 
@@ -123,11 +124,12 @@ def handler(event, context):
 
 ## How it works
 
-```text
-Init:   import lambda_afterwork -> register INVOKE-only internal extension (thread)
-Invoke: handler -> defer() copies contextvars into per-request queue -> handler returns
-Drain:  extension receives INVOKE -> waits for queue seal -> drains FIFO -> calls /event/next
-Freeze: Lambda freezes only after runtime and extension have both called next
+```mermaid
+flowchart LR
+    Init["Init: import lambda_afterwork<br/>Register INVOKE-only internal extension"] --> Invoke["Invoke: handler runs<br/>defer() copies contextvars into per-request queue"]
+    Invoke --> Return["Handler returns HTTP/JSON response<br/>Queue seals (invocation_scope exits)"]
+    Return --> Drain["Extension thread drains queue FIFO<br/>Enforces drain_buffer_ms / timeout_s / on_offload"]
+    Drain --> Freeze["Extension calls /event/next<br/>Lambda freezes environment until next thaw"]
 ```
 
 One-line rationale: the AWS blog's internal-extension pattern keeps a single deployment artifact; the Extensions API requires init-time registration and forbids `SHUTDOWN` for internal extensions.
@@ -148,16 +150,19 @@ One-line rationale: the AWS blog's internal-extension pattern keeps a single dep
 
 ```bash
 lambda-afterwork check src/
+lambda-afterwork check src/ --format github
 lambda-afterwork check src/ --json --glob "src/**/*lambda*.py"
 lambda-afterwork check . --exclude "tests/*"          # skip generated or vendored files
 ```
 
-Exit codes: `0` clean, `1` findings, `2` usage error (for example, a path that does not exist). Suppress a reviewed line with `# afterwork: ignore[AW001]` (or `[ALL]`). Rules:
+Exit codes: `0` clean, `1` findings, `2` usage error (for example, a path that does not exist). Suppress a reviewed line with `# afterwork: ignore[AW001]` (or `[ALL]`) or `# noqa: AW001`.
 
-- **AW001** — fire-and-forget `create_task`/`ensure_future`/`loop.create_task` (lost in the local fake).
-- **AW002** — `threading.Thread(...).start()` in a handler path (froze until next invocation in the local fake).
-- **AW003** — “BackgroundTasks run before the Lambda response is returned; this adds latency, it does not defer work.”
-- **AW004** — executor `submit()` without waiting for the result.
+| Code | Pattern Flagged | Why It Fails on Lambda | Recommended Fix |
+| --- | --- | --- | --- |
+| `AW001` | Unawaited `asyncio.create_task()` / `ensure_future()` | Event loop closes or freezes after response; task is lost | `await` the task or use `defer()` |
+| `AW002` | `threading.Thread(...).start()` without `.join()` | Thread freezes immediately on response until next thaw | Join before return, use `defer()`, or offload to SQS |
+| `AW003` | `BackgroundTasks.add_task()` in Lambda route | Runs *before* Lambda returns response, adding tail latency | Use `wrap(Mangum(app), app)` / `AfterworkMiddleware` or `defer()` |
+| `AW004` | `executor.submit()` without `.result()` / `shutdown(wait=True)` | Worker futures freeze or are dropped when Lambda freezes | Wait on the future, call `shutdown(wait=True)`, or use `defer()` |
 
 Ruff has no third-party plugin system, so this project does **not** claim a ruff rule. The same checks ship as a flake8 plugin under entry point `AW` and as a pre-commit hook. Each flake8 message is prefixed with its code, so standard `--select AW` and `--ignore AW001` work as expected. Rule pages: [AW001](docs/rules/aw001.md), [AW002](docs/rules/aw002.md), [AW003](docs/rules/aw003.md), [AW004](docs/rules/aw004.md).
 
