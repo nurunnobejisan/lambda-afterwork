@@ -1,5 +1,7 @@
 """Public API: defer(), @after_response and the drain engine."""
 
+from __future__ import annotations
+
 import functools
 import inspect
 import os
@@ -11,7 +13,7 @@ from .queue import Job, registry
 from .runner import DrainResult as DrainResult
 from .runner import _remaining_ms as _remaining_ms
 from .runner import drain as drain
-from .scope import HookDropped, HookError, invocation_scope
+from .scope import HookDropped, HookError, HookTimeout, invocation_scope
 from .scope import _call_hook as _call_hook
 from .scope import (
     _drop_all as _drop_all,
@@ -57,13 +59,15 @@ def after_response(
     func: Optional[Callable[..., Any]] = None,
     *,
     deadline_margin_ms: int = 500,
+    drain_buffer_ms: Optional[int] = None,
     on_dropped: Optional[HookDropped] = None,
     on_error: Optional[HookError] = None,
+    on_timeout: Optional[HookTimeout] = None,
     local_mode: str = "sync",
     max_jobs: Optional[int] = None,
     timeout_s: Optional[float] = None,
 ) -> Callable[..., Any]:
-    """Decorate a plain Lambda handler; defer() becomes available inside it."""
+    """Decorate a sync or async Lambda handler; defer() becomes available inside it."""
     if local_mode not in ("sync", "drop"):
         raise ValueError("local_mode must be 'sync' or 'drop'")
 
@@ -75,13 +79,36 @@ def after_response(
             )
         registry.mark_wrapped()
 
+        if inspect.iscoroutinefunction(handler):
+
+            @functools.wraps(handler)
+            async def async_wrapped(
+                event: Any, context: Any = None, *args: Any, **kwargs: Any
+            ) -> Any:
+                with invocation_scope(
+                    context,
+                    deadline_margin_ms=deadline_margin_ms,
+                    drain_buffer_ms=drain_buffer_ms,
+                    on_dropped=on_dropped,
+                    on_error=on_error,
+                    on_timeout=on_timeout,
+                    local_mode=local_mode,
+                    max_jobs=max_jobs,
+                    timeout_s=timeout_s,
+                ):
+                    return await handler(event, context, *args, **kwargs)
+
+            return async_wrapped
+
         @functools.wraps(handler)
         def wrapped(event: Any, context: Any = None, *args: Any, **kwargs: Any) -> Any:
             with invocation_scope(
                 context,
                 deadline_margin_ms=deadline_margin_ms,
+                drain_buffer_ms=drain_buffer_ms,
                 on_dropped=on_dropped,
                 on_error=on_error,
+                on_timeout=on_timeout,
                 local_mode=local_mode,
                 max_jobs=max_jobs,
                 timeout_s=timeout_s,

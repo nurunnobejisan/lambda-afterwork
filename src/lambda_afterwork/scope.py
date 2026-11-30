@@ -1,5 +1,7 @@
 """Shared invocation lifecycle context manager for decorators and adapters."""
 
+from __future__ import annotations
+
 import logging
 import uuid
 from contextlib import contextmanager
@@ -12,6 +14,7 @@ LOG = logging.getLogger("lambda_afterwork")
 
 HookDropped = Callable[[Job, str], None]
 HookError = Callable[[Job, BaseException], None]
+HookTimeout = Callable[[Job, float], None]
 
 
 def _call_hook(hook: Callable[..., None], *args: Any) -> None:
@@ -57,8 +60,10 @@ def invocation_scope(
     context: Any = None,
     *,
     deadline_margin_ms: int = 500,
+    drain_buffer_ms: Optional[int] = None,
     on_dropped: Optional[HookDropped] = None,
     on_error: Optional[HookError] = None,
+    on_timeout: Optional[HookTimeout] = None,
     local_mode: str = "sync",
     max_jobs: Optional[int] = None,
     timeout_s: Optional[float] = None,
@@ -67,12 +72,14 @@ def invocation_scope(
     if local_mode not in ("sync", "drop"):
         raise ValueError("local_mode must be 'sync' or 'drop'")
 
+    resolved_margin = max(0, drain_buffer_ms) if drain_buffer_ms is not None else deadline_margin_ms
     request_id = getattr(context, "aws_request_id", None) or uuid.uuid4().hex
     registry.create(
         request_id,
-        deadline_margin_ms=deadline_margin_ms,
+        deadline_margin_ms=resolved_margin,
         on_dropped=on_dropped,
         on_error=on_error,
+        on_timeout=on_timeout,
         local_mode=local_mode,
         max_jobs=max_jobs,
         timeout_s=timeout_s,

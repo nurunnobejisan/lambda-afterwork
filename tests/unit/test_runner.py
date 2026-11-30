@@ -101,11 +101,88 @@ def test_finding_13_sync_overrun_logs_and_drops_remaining_jobs(caplog) -> None:
         defer(second_job)
         return {"ok": True}
 
+    class DeadlineContext:
+        aws_request_id = "overrun-req"
+
+        def get_remaining_time_in_millis(self) -> int:
+            return max(0, int(deadline_ms - time.time() * 1000))
+
     with caplog.at_level(logging.WARNING, logger="lambda_afterwork"):
-        handler({}, type("Ctx", (), {"aws_request_id": "overrun-req", "get_remaining_time_in_millis": lambda self: max(0, int(deadline_ms - time.time() * 1000))})())
+        handler({}, DeadlineContext())
 
     assert "afterwork.overrun" in caplog.text
     assert ran_second == []
     assert len(dropped) == 1
     assert "deadline" in dropped[0]
+    assert len(registry) == 0
+
+
+def test_async_handler_supported_by_after_response() -> None:
+    seen: list[str] = []
+
+    async def send_email(msg: str) -> None:
+        await asyncio.sleep(0)
+        seen.append(msg)
+
+    @after_response
+    async def handler(event, context):
+        defer(send_email, event["msg"])
+        return {"ok": True}
+
+    result = asyncio.run(handler({"msg": "hello-async"}, None))
+    assert result == {"ok": True}
+    assert seen == ["hello-async"]
+    assert len(registry) == 0
+
+
+def test_nested_create_task_and_gather_drained_within_budget() -> None:
+    seen: list[str] = []
+
+    async def child(label: str) -> None:
+        await asyncio.sleep(0.01)
+        seen.append(label)
+
+    async def parent() -> None:
+        asyncio.create_task(child("nested-task"))
+        await asyncio.gather(child("gather-1"), child("gather-2"))
+
+    @after_response(timeout_s=1.0)
+    def handler(event, context):
+        defer(parent)
+        return {"ok": True}
+
+    assert handler({}, None) == {"ok": True}
+    assert sorted(seen) == ["gather-1", "gather-2", "nested-task"]
+    assert len(registry) == 0
+
+
+def test_nested_create_task_timeout_triggers_on_timeout_and_on_dropped(caplog) -> None:
+    timeouts: list[float] = []
+    dropped: list[str] = []
+    finished: list[str] = []
+
+    async def slow_child() -> None:
+        await asyncio.sleep(0.5)
+        finished.append("done")
+
+    async def parent() -> None:
+        asyncio.create_task(slow_child())
+
+    @after_response(
+        drain_buffer_ms=200,
+        timeout_s=0.05,
+        on_timeout=lambda job, budget: timeouts.append(budget),
+        on_dropped=lambda job, reason: dropped.append(reason),
+    )
+    def handler(event, context):
+        defer(parent)
+        return {"ok": True}
+
+    with caplog.at_level(logging.WARNING, logger="lambda_afterwork"):
+        handler({}, None)
+
+    assert "afterwork.timeout" in caplog.text
+    assert len(timeouts) == 1
+    assert dropped == ["job_timeout"]
+    assert finished == []
     assert len(registry) == 0

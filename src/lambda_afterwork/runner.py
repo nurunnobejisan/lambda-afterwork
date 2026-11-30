@@ -1,11 +1,16 @@
 """Job execution engine with per-job budgets, awaitable support, and overrun logging."""
 
+from __future__ import annotations
+
 import asyncio
 import inspect
+import json
 import logging
+import threading
 import time
+from contextvars import Context
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Awaitable, Callable, Coroutine, Optional
 
 from .queue import Job, default_on_dropped, default_on_error, registry
 from .scope import _call_hook
@@ -45,6 +50,72 @@ def _job_budget_s(
     return timeout_s if timeout_s is not None else rem_s
 
 
+async def _await_with_nested(awaitable: Awaitable[Any], budget_s: Optional[float]) -> Any:
+    """Await ``awaitable`` and any nested tasks spawned on the loop within ``budget_s``."""
+    deadline = (time.monotonic() + budget_s) if budget_s is not None else None
+    current = asyncio.current_task()
+    main_task = asyncio.ensure_future(awaitable)
+
+    try:
+        if deadline is not None:
+            remaining = max(0.0, deadline - time.monotonic())
+            result = await asyncio.wait_for(asyncio.shield(main_task), timeout=remaining)
+        else:
+            result = await main_task
+
+        # Drain any nested asyncio.create_task() calls spawned during execution.
+        while True:
+            pending = [
+                t for t in asyncio.all_tasks() if t is not current and not t.done()
+            ]
+            if not pending:
+                break
+            if deadline is not None:
+                remaining = max(0.0, deadline - time.monotonic())
+                if remaining <= 0.0:
+                    raise asyncio.TimeoutError
+                await asyncio.wait_for(
+                    asyncio.gather(*pending), timeout=remaining
+                )
+            else:
+                await asyncio.gather(*pending)
+        return result
+    except asyncio.TimeoutError:
+        for task in asyncio.all_tasks():
+            if task is not current and not task.done():
+                task.cancel()
+        pending = [t for t in asyncio.all_tasks() if t is not current and not t.done()]
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        raise
+
+
+def _run_in_event_loop(
+    job_context: Context, coro_factory: Callable[[], Coroutine[Any, Any, Any]]
+) -> Any:
+    """Run ``coro_factory()`` under ``job_context``, even if a loop is already running."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return job_context.run(asyncio.run, coro_factory())
+
+    outcome: list[Any] = []
+    errors: list[BaseException] = []
+
+    def _worker() -> None:
+        try:
+            outcome.append(job_context.run(asyncio.run, coro_factory()))
+        except BaseException as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=_worker, name="lambda-afterwork-loop", daemon=True)
+    thread.start()
+    thread.join()
+    if errors:
+        raise errors[0]
+    return outcome[0] if outcome else None
+
+
 def run_job(job: Job, budget_s: Optional[float] = None) -> str:
     """Execute one deferred job (sync, async, or sync returning an awaitable).
 
@@ -55,12 +126,10 @@ def run_job(job: Job, budget_s: Optional[float] = None) -> str:
 
         async def _run_coro() -> Any:
             coro = job.fn(*job.args, **job.kwargs)
-            if budget_s is not None:
-                return await asyncio.wait_for(coro, timeout=budget_s)
-            return await coro
+            return await _await_with_nested(coro, budget_s)
 
         try:
-            job.context.run(asyncio.run, _run_coro())
+            _run_in_event_loop(job.context, _run_coro)
         except asyncio.TimeoutError:
             return "timeout"
         return "ran"
@@ -70,12 +139,10 @@ def run_job(job: Job, budget_s: Optional[float] = None) -> str:
     if inspect.isawaitable(result):
 
         async def _await_result() -> Any:
-            if budget_s is not None:
-                return await asyncio.wait_for(result, timeout=budget_s)
-            return await result
+            return await _await_with_nested(result, budget_s)
 
         try:
-            job.context.run(asyncio.run, _await_result())
+            _run_in_event_loop(job.context, _await_result)
         except asyncio.TimeoutError:
             return "timeout"
         return "ran"
@@ -106,6 +173,16 @@ def drain(request_id: str, deadline_ms: Optional[int] = None) -> DrainResult:
         remaining = _remaining_ms(job, deadline_ms)
         if remaining is not None and remaining <= state.deadline_margin_ms:
             reason = "deadline: {0}ms <= margin {1}ms".format(remaining, state.deadline_margin_ms)
+            LOG.warning(
+                json.dumps(
+                    {
+                        "event": "afterwork.deadline_exceeded",
+                        "fn": getattr(job.fn, "__name__", repr(job.fn)),
+                        "remaining_ms": remaining,
+                        "margin_ms": state.deadline_margin_ms,
+                    }
+                )
+            )
             _call_hook(on_dropped, job, reason)
             dropped += 1
             continue
@@ -114,6 +191,17 @@ def drain(request_id: str, deadline_ms: Optional[int] = None) -> DrainResult:
         try:
             status = run_job(job, budget_s)
             if status == "timeout":
+                LOG.warning(
+                    json.dumps(
+                        {
+                            "event": "afterwork.timeout",
+                            "fn": getattr(job.fn, "__name__", repr(job.fn)),
+                            "budget_s": budget_s,
+                        }
+                    )
+                )
+                if state.on_timeout is not None:
+                    _call_hook(state.on_timeout, job, budget_s if budget_s is not None else 0.0)
                 _call_hook(on_dropped, job, "job_timeout")
                 dropped += 1
             else:

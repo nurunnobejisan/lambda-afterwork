@@ -5,6 +5,8 @@ invocation queues.  Each queue is keyed by the Lambda request id and is removed
 after its drain, so work from invocation N cannot leak into invocation N+1.
 """
 
+from __future__ import annotations
+
 import json
 import logging
 import os
@@ -68,6 +70,7 @@ class InvocationState:
     deadline_margin_ms: int = 500
     on_dropped: Optional[Callable[[Job, str], None]] = None
     on_error: Optional[Callable[[Job, BaseException], None]] = None
+    on_timeout: Optional[Callable[[Job, float], None]] = None
     local_mode: str = "sync"
     inline: bool = False
     max_jobs: int = 100
@@ -173,6 +176,7 @@ class QueueRegistry:
         local_mode: str,
         max_jobs: Optional[int] = None,
         timeout_s: Optional[float] = None,
+        on_timeout: Optional[Callable[[Job, float], None]] = None,
     ) -> InvocationState:
         self.reap_orphans()
         limit = _default_max_jobs() if max_jobs is None else max(1, max_jobs)
@@ -186,6 +190,7 @@ class QueueRegistry:
                 deadline_margin_ms=deadline_margin_ms,
                 on_dropped=on_dropped,
                 on_error=on_error,
+                on_timeout=on_timeout,
                 local_mode=local_mode,
                 inline=inline,
                 max_jobs=limit,
