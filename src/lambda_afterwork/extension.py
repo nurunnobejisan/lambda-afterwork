@@ -17,6 +17,9 @@ from .queue import registry
 
 LOG = logging.getLogger("lambda_afterwork")
 
+# Long-poll in short slices so stop() can actually interrupt an idle loop.
+EVENT_POLL_TIMEOUT_SECONDS = 1.0
+
 
 class Extension:
     def __init__(self, endpoint: Optional[str] = None, name: str = "lambda_afterwork") -> None:
@@ -67,6 +70,8 @@ class Extension:
 
     def stop(self) -> None:
         self._stop.set()
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join(timeout=EVENT_POLL_TIMEOUT_SECONDS + 0.5)
 
     def _url(self, path: str) -> str:
         return "http://" + str(self.endpoint) + path
@@ -94,7 +99,7 @@ class Extension:
             headers={"Lambda-Extension-Identifier": str(self.identifier)},
             method="GET",
         )
-        with urlopen(request, timeout=None) as response:
+        with urlopen(request, timeout=EVENT_POLL_TIMEOUT_SECONDS) as response:
             raw = response.read()
         return json.loads(raw.decode("utf-8")) if raw else {}
 
@@ -118,6 +123,8 @@ class Extension:
     def _next_event_with_retry(self) -> Any:
         try:
             return self._next_event()
+        except TimeoutError:
+            raise
         except Exception as first_exc:
             if self._stop.is_set():
                 raise
@@ -128,6 +135,9 @@ class Extension:
         while not self._stop.is_set():
             try:
                 event = self._next_event_with_retry()
+            except TimeoutError:
+                # Normal long-poll slice expiry; re-check the stop signal.
+                continue
             except Exception as exc:
                 if self._stop.is_set():
                     return

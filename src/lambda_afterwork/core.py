@@ -44,6 +44,10 @@ def defer(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> None:
             "lambda-afterwork was imported after Init; the Extensions API "
             "registration window is closed. Import lambda_afterwork at module top level."
         )
+    if not callable(fn):
+        raise TypeError(
+            "defer() expects a callable, got {0}".format(type(fn).__name__)
+        )
     job = Job(
         fn=fn,
         args=args,

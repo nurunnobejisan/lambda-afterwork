@@ -127,6 +127,28 @@ def _is_executor_call(node: ast.AST) -> bool:
     return name.endswith("ThreadPoolExecutor") or name.endswith("ProcessPoolExecutor")
 
 
+# Calls that observe tasks/futures passed as arguments, not just via the
+# variable itself. Both dotted and bare names are covered (direct imports).
+_OBSERVER_CALLS = {
+    "asyncio.gather", "asyncio.wait", "asyncio.wait_for", "asyncio.as_completed",
+    "gather", "wait", "wait_for", "as_completed",
+    "concurrent.futures.wait", "concurrent.futures.as_completed",
+    "futures.wait", "futures.as_completed",
+    "run_until_complete",
+}
+
+
+def _argument_names(node: ast.AST) -> Iterator[str]:
+    """Yield names passed to an observer call, including list/tuple literals."""
+    if isinstance(node, ast.Name):
+        yield node.id
+    elif isinstance(node, ast.Starred):
+        yield from _argument_names(node.value)
+    elif isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        for element in node.elts:
+            yield from _argument_names(element)
+
+
 class _ScopeChecker:
     def __init__(self, scope: ast.AST, has_background_import: bool) -> None:
         self.scope = scope
@@ -162,26 +184,36 @@ class _ScopeChecker:
                         self.executor_vars.add(item.optional_vars.id)
             if isinstance(node, ast.Await) and isinstance(node.value, ast.Name):
                 self.awaited.add(node.value.id)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                if node.func.attr in ("result", "done", "wait") and isinstance(
-                    node.func.value, ast.Name
-                ):
-                    self.waited.add(node.func.value.id)
-                if node.func.attr == "join" and isinstance(node.func.value, ast.Name):
-                    self.joined_thread_vars.add(node.func.value.id)
-                if node.func.attr == "shutdown" and isinstance(node.func.value, ast.Name):
-                    wait_false = any(
-                        kw.arg == "wait"
-                        and isinstance(kw.value, ast.Constant)
-                        and kw.value.value is False
-                        for kw in node.keywords
-                    )
-                    if not wait_false:
-                        self.shutdown_executor_vars.add(node.func.value.id)
+            if isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Attribute):
+                    if node.func.attr in ("result", "done", "wait") and isinstance(
+                        node.func.value, ast.Name
+                    ):
+                        self.waited.add(node.func.value.id)
+                    if node.func.attr == "join" and isinstance(node.func.value, ast.Name):
+                        self.joined_thread_vars.add(node.func.value.id)
+                    if node.func.attr == "shutdown" and isinstance(node.func.value, ast.Name):
+                        wait_false = any(
+                            kw.arg == "wait"
+                            and isinstance(kw.value, ast.Constant)
+                            and kw.value.value is False
+                            for kw in node.keywords
+                        )
+                        if not wait_false:
+                            self.shutdown_executor_vars.add(node.func.value.id)
+                if _dotted_name(node.func) in _OBSERVER_CALLS:
+                    arguments = list(node.args) + [kw.value for kw in node.keywords]
+                    for argument in arguments:
+                        for name in _argument_names(argument):
+                            self.awaited.add(name)
+                            self.waited.add(name)
 
     def _unobserved(self, call: ast.Call, code: str) -> bool:
         parent = self.parents.get(call)
         if isinstance(parent, ast.Return) or isinstance(parent, (ast.Yield, ast.YieldFrom)):
+            return False
+        # asyncio.gather(create_task(...)) observes the task inline.
+        if isinstance(parent, ast.Call) and _dotted_name(parent.func) in _OBSERVER_CALLS:
             return False
         if isinstance(parent, ast.Expr):
             return True

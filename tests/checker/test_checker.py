@@ -86,6 +86,98 @@ def _codes(source: str) -> list[str]:
     return [finding.code for finding in check_source(source, "app.py")]
 
 
+AW001_OBSERVER_SOURCES = {
+    "gather": """\
+import asyncio
+from mangum import Mangum
+
+async def work():
+    return None
+
+async def handler(event, context):
+    task = asyncio.create_task(work())
+    await asyncio.gather(task)
+    return {"ok": True}
+""",
+    "wait_for": """\
+import asyncio
+from mangum import Mangum
+
+async def work():
+    return None
+
+async def handler(event, context):
+    task = asyncio.create_task(work())
+    await asyncio.wait_for(task, 1)
+    return {"ok": True}
+""",
+    "wait": """\
+import asyncio
+from mangum import Mangum
+
+async def work():
+    return None
+
+async def handler(event, context):
+    task = asyncio.create_task(work())
+    await asyncio.wait([task])
+    return {"ok": True}
+""",
+    "as_completed": """\
+import asyncio
+from mangum import Mangum
+
+async def work():
+    return None
+
+async def handler(event, context):
+    task = asyncio.create_task(work())
+    for done in asyncio.as_completed([task]):
+        await done
+    return {"ok": True}
+""",
+    "inline": """\
+import asyncio
+from mangum import Mangum
+
+async def work():
+    return None
+
+async def handler(event, context):
+    await asyncio.gather(asyncio.create_task(work()))
+    return {"ok": True}
+""",
+}
+
+AW004_OBSERVER_SOURCES = {
+    "dotted": """\
+import concurrent.futures
+from mangum import Mangum
+
+def work():
+    return 1
+
+def handler(event, context):
+    executor = concurrent.futures.ThreadPoolExecutor()
+    future = executor.submit(work)
+    concurrent.futures.wait([future])
+    return {"ok": True}
+""",
+    "direct import": """\
+from concurrent.futures import ThreadPoolExecutor, wait
+from mangum import Mangum
+
+def work():
+    return 1
+
+def handler(event, context):
+    future = ThreadPoolExecutor().submit(work)
+    wait([future])
+    return {"ok": True}
+""",
+}
+
+
 def test_aw003_message_matches_required_wording() -> None:
     assert MESSAGES["AW003"] == (
         "BackgroundTasks run before the Lambda response is returned; "
@@ -101,6 +193,11 @@ def test_all_four_rules_positive() -> None:
 
 def test_aw001_negative() -> None:
     assert _codes(AW001_NEGATIVE) == []
+
+
+def test_aw001_observer_calls_are_not_findings() -> None:
+    for name, source in AW001_OBSERVER_SOURCES.items():
+        assert _codes(source) == [], name
 
 
 def test_aw001_false_positive_suppressed() -> None:
@@ -143,6 +240,11 @@ def handler(event, background_tasks: BackgroundTasks):
 
 def test_aw004_negative() -> None:
     assert _codes(AW004_NEGATIVE) == []
+
+
+def test_aw004_observer_calls_are_not_findings() -> None:
+    for name, source in AW004_OBSERVER_SOURCES.items():
+        assert _codes(source) == [], name
 
 
 def test_aw004_false_positive_suppressed() -> None:
@@ -210,13 +312,13 @@ def test_flake8_plugin_reads_file_when_lines_are_missing(tmp_path) -> None:
     path.write_text(SOURCE, encoding="utf-8")
     checker = AWChecker(ast.parse(SOURCE), str(path), None)
     messages = [message for _, _, message, _ in checker.run()]
-    assert any(m.startswith("AW002 ") and MESSAGES["AW002"] in m for m in messages)
+    assert "AW002 " + MESSAGES["AW002"] in messages
 
 
 def test_flake8_plugin_yields_findings() -> None:
     checker = AWChecker(ast.parse(SOURCE), "app.py", SOURCE.splitlines(keepends=True))
     messages = [message for _, _, message, _ in checker.run()]
-    assert any(m.startswith("AW003 ") and MESSAGES["AW003"] in m for m in messages)
+    assert "AW003 " + MESSAGES["AW003"] in messages
 
 
 def test_noqa_suppression_works_in_cli_and_flake8() -> None:
@@ -260,3 +362,11 @@ def handler(event, context):
     return {"ok": True}
 """
     assert _codes(source) == []
+
+
+def test_flake8_plugin_codes_are_selectable() -> None:
+    checker = AWChecker(ast.parse(SOURCE), "app.py", SOURCE.splitlines(keepends=True))
+    messages = [message for _, _, message, _ in checker.run()]
+    assert {message.split(" ", 1)[0] for message in messages} == {
+        "AW001", "AW002", "AW003", "AW004",
+    }

@@ -1,5 +1,17 @@
 # lambda-afterwork
 
+<div align="center">
+
+[![CI](https://img.shields.io/github/actions/workflow/status/nurunnobejisan/lambda-afterwork/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white)](https://github.com/nurunnobejisan/lambda-afterwork/actions/workflows/ci.yml)
+[![Python 3.10–3.13](https://img.shields.io/badge/python-3.10%E2%80%933.13-3776ab?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/nurunnobejisan/lambda-afterwork?style=flat-square&logo=github)](https://github.com/nurunnobejisan/lambda-afterwork/stargazers)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-7c3aed?style=flat-square)](CONTRIBUTING.md)
+
+</div>
+
+**[Docs](docs/index.md)** · **[Contributing](CONTRIBUTING.md)** · **[Report an issue](https://github.com/nurunnobejisan/lambda-afterwork/issues/new/choose)**
+
 **Problem:** work deferred after an AWS Lambda response is silently frozen or lost; Mangum/FastAPI apps make this easy to get wrong.
 
 **Quickstart:**
@@ -8,6 +20,8 @@ git clone https://github.com/nurunnobejisan/lambda-afterwork.git && cd lambda-af
 uv venv --python 3.12 .venv && uv pip install -e ".[dev]"
 uv run pytest -q
 ```
+
+**Demo:** a short terminal capture of `lambda-afterwork check` will be added here.
 
 **Example result:** the local fake reproducer shows fire-and-forget tasks being lost; **AWS benchmark: coming in v0.1**.
 
@@ -138,9 +152,10 @@ One-line rationale: the AWS blog's internal-extension pattern keeps a single dep
 lambda-afterwork check src/
 lambda-afterwork check src/ --format github
 lambda-afterwork check src/ --json --glob "src/**/*lambda*.py"
+lambda-afterwork check . --exclude "tests/*"          # skip generated or vendored files
 ```
 
-Exit codes: `0` clean, `1` findings, `2` usage error. Suppress a reviewed line with `# afterwork: ignore[AW001]` (or `[ALL]`) or `# noqa: AW001`.
+Exit codes: `0` clean, `1` findings, `2` usage error (for example, a path that does not exist). Suppress a reviewed line with `# afterwork: ignore[AW001]` (or `[ALL]`) or `# noqa: AW001`.
 
 | Code | Pattern Flagged | Why It Fails on Lambda | Recommended Fix |
 | --- | --- | --- | --- |
@@ -149,7 +164,7 @@ Exit codes: `0` clean, `1` findings, `2` usage error. Suppress a reviewed line w
 | `AW003` | `BackgroundTasks.add_task()` in Lambda route | Runs *before* Lambda returns response, adding tail latency | Use `wrap(Mangum(app), app)` / `AfterworkMiddleware` or `defer()` |
 | `AW004` | `executor.submit()` without `.result()` / `shutdown(wait=True)` | Worker futures freeze or are dropped when Lambda freezes | Wait on the future, call `shutdown(wait=True)`, or use `defer()` |
 
-Ruff has no third-party plugin system, so this project does **not** claim a ruff rule. The same checks ship as a flake8 plugin under entry point `AW` (`flake8 --select=AW`) and as a pre-commit hook. Rule pages: [AW001](docs/rules/aw001.md), [AW002](docs/rules/aw002.md), [AW003](docs/rules/aw003.md), [AW004](docs/rules/aw004.md).
+Ruff has no third-party plugin system, so this project does **not** claim a ruff rule. The same checks ship as a flake8 plugin under entry point `AW` and as a pre-commit hook. Each flake8 message is prefixed with its code, so standard `--select AW` and `--ignore AW001` work as expected. Rule pages: [AW001](docs/rules/aw001.md), [AW002](docs/rules/aw002.md), [AW003](docs/rules/aw003.md), [AW004](docs/rules/aw004.md).
 
 ## Comparison with alternatives
 
