@@ -173,6 +173,33 @@ Ruff has no third-party plugin system, so this project does **not** claim a ruff
 - **Powertools for AWS Lambda (Python)**: no listed utility provides post-response execution with Mangum; its Middleware Factory is before/after invocation, not after the caller receives the response.
 - **Starlette/FastAPI BackgroundTasks**: fine when latency inside the request is acceptable; Phase 0 measured it adding latency, not running after the response.
 
+## Project Structure
+
+```text
+lambda-afterwork/
+├── src/lambda_afterwork/
+│   ├── core.py                 # @after_response decorator & defer() API
+│   ├── extension.py            # AWS Lambda INVOKE-only internal extension client
+│   ├── queue.py / runner.py    # Per-invocation FIFO queue, ContextVar copy & drain runner
+│   ├── adapters/fastapi.py     # FastAPI + Mangum wrapper & Afterwork dependency
+│   └── checker/                # AST rules (AW001-AW004), CLI & flake8 plugin
+├── tests/                      # Unit, checker, phase0, and fake-Lambda integration tests
+├── examples/                   # SAM templates for plain & FastAPI/Mangum handlers
+├── bench/                      # Local drop/latency reproducer scripts
+├── docs/                       # MkDocs Material documentation & rule guides
+└── pyproject.toml              # Build, Ruff, and strict Mypy configuration
+```
+
+## Contributing & Ecosystem
+
+Contributions are welcome! Browse our **[open `good first issue`s](https://github.com/nurunnobejisan/lambda-afterwork/labels/good%20first%20issue)** (including `#6 Improve late-registration error message`, `#5 Add a plain handler example with SAM template`, `#4 Document an AW002 false positive`, and `#3 Add checker test case for loop.create_task`) and read [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Part of the [`nurunnobejisan`](https://github.com/nurunnobejisan/nurunnobejisan) ecosystem:
+
+- [`fastapi-lambda-starter`](https://github.com/nurunnobejisan/fastapi-lambda-starter) — Production FastAPI + AWS Lambda + DynamoDB starter template
+- [`BanglaTau`](https://github.com/nurunnobejisan/BanglaTau) — Executable tool-calling benchmark for Bangla/Banglish agents
+- [`niyom`](https://github.com/nurunnobejisan/niyom) — Time-aware knowledge graph, API, and MCP server for Bangladesh Bank circulars
+
 ---
 
-Built with ❤️ in Bangladesh 🇧🇩 · by [Nurunnobe Jisan](https://github.com/nurunnobejisan) · part of the **Bangla AI Stack** series.
+Built with ❤️ in Bangladesh 🇧🇩 · by [Nurunnobe Jisan](https://github.com/nurunnobejisan) · part of the **Bangla AI Stack** series. Licensed under [MIT](LICENSE).
