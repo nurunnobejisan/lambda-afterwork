@@ -29,3 +29,7 @@ Python 3.10–3.13 are supported. Tests must pass on all four versions in CI.
 ## Reporting a bug
 
 Include the Python version, the exact command, the observed output and the expected output.
+
+## Good first issues
+
+Check our [open `good first issue` list](https://github.com/nurunnobejisan/lambda-afterwork/labels/good%20first%20issue) for starter tasks (late-registration error messages, plain handler SAM template example, AW002 false-positive docs, and `loop.create_task` checker tests).
