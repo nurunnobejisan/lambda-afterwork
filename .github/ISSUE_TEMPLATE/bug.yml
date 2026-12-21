@@ -1,0 +1,17 @@
+name: Bug report
+description: Something in lambda-afterwork does not work as documented.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Minimal steps to reproduce.
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit

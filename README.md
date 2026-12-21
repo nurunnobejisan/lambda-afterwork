@@ -5,8 +5,6 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/nurunnobejisan/lambda-afterwork/ci.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white)](https://github.com/nurunnobejisan/lambda-afterwork/actions/workflows/ci.yml)
 [![Python 3.10–3.13](https://img.shields.io/badge/python-3.10%E2%80%933.13-3776ab?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](LICENSE)
-[![Stars](https://img.shields.io/github/stars/nurunnobejisan/lambda-afterwork?style=flat-square&logo=github)](https://github.com/nurunnobejisan/lambda-afterwork/stargazers)
-[![PRs welcome](https://img.shields.io/badge/PRs-welcome-7c3aed?style=flat-square)](CONTRIBUTING.md)
 
 </div>
 
@@ -21,23 +19,23 @@ uv venv --python 3.12 .venv && uv pip install -e ".[dev]"
 uv run pytest -q
 ```
 
-**Demo:** a short terminal capture of `lambda-afterwork check` will be added here.
+**Demo:** there is no hosted demo yet; the local fake reproducer in `bench/` is the evidence.
 
-**Example result:** the local fake reproducer shows fire-and-forget tasks being lost; **AWS benchmark: coming in v0.1**.
+**Example result:** the local fake reproducer shows fire-and-forget tasks being lost; **AWS benchmark: not yet run**.
 
 ## Why
 
-AWS benchmark: coming in v0.1. The table below is local-only: models freeze by design and are not evidence of Lambda behaviour. Published AWS/docs links are cited as sources, not as our measurements.
+AWS benchmark: not yet run. The table below is local-only: models freeze by design and are not evidence of Lambda behaviour. Published AWS/docs links are cited as sources, not as our measurements.
 
 Local fake measurements from `bench/phase0_repro.py`, regenerated on **Python 3.12.16, FastAPI 0.165.0, Starlette 1.10.0, Mangum 0.22.0**. Raw evidence: `docs/evidence/phase0-local.json`.
 
 | Pattern | AWS benchmark | local fake (models freeze by design; not evidence of Lambda behaviour) | Evidence |
 | --- | --- | --- | --- |
-| Plain handler: `threading.Thread(...).start()` | coming in v0.1 | delayed until next invocation (thaw) | reproducer; AWS blog documents the freeze |
-| Mangum + FastAPI: `asyncio.create_task()` fire-and-forget | coming in v0.1 | lost (`10/10` dropped, `0.08 ms` p50) | `bench/latency_and_drop_benchmark.py`; Python RIC issue #113 |
-| Mangum + FastAPI: Starlette `BackgroundTasks.add_task()` | coming in v0.1 | runs before response (`0/10` dropped, `27.18 ms` p50) | `bench/latency_and_drop_benchmark.py`; FastAPI discussion #7714 |
-| Mangum + FastAPI: daemon thread | coming in v0.1 | delayed until next invocation (thaw) | reproducer; AWS blog documents the freeze |
-| **Mangum + FastAPI: `lambda-afterwork` extension drain** | coming in v0.1 | **drained post-response (`0/10` dropped, `0.68 ms` p50)** | `bench/latency_and_drop_benchmark.py` (10 iterations, 25 ms task) |
+| Plain handler: `threading.Thread(...).start()` | not yet measured | delayed until next invocation (thaw) | reproducer; AWS blog documents the freeze |
+| Mangum + FastAPI: `asyncio.create_task()` fire-and-forget | not yet measured | lost (`10/10` dropped, `0.08 ms` p50) | `bench/latency_and_drop_benchmark.py`; Python RIC issue #113 |
+| Mangum + FastAPI: Starlette `BackgroundTasks.add_task()` | not yet measured | runs before response (`0/10` dropped, `27.18 ms` p50) | `bench/latency_and_drop_benchmark.py`; FastAPI discussion #7714 |
+| Mangum + FastAPI: daemon thread | not yet measured | delayed until next invocation (thaw) | reproducer; AWS blog documents the freeze |
+| **Mangum + FastAPI: `lambda-afterwork` extension drain** | not yet measured | **drained post-response (`0/10` dropped, `0.68 ms` p50)** | `bench/latency_and_drop_benchmark.py` (10 iterations, 25 ms task) |
 
 The 10-line problem demo (generic todo API, no client/employer data):
 
