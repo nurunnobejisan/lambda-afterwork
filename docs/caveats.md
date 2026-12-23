@@ -5,7 +5,7 @@
 - Exceptions in jobs go to `on_error(job, exc)` (default: ERROR log with traceback). They never affect an already-sent response.
 - FIFO per invocation, no retries. Durable work belongs in SQS/EventBridge or Step Functions, not here.
 - The queue registry is cleared after each drain; only that registry is shared mutable state.
-- An import after Init fails loudly with a `RuntimeError` instead of silently doing nothing. Registration failure with `AWS_LAMBDA_RUNTIME_API` set also raises a clear init-time error (`tests/unit/test_registration.py`).
+- Lambda accepts extension registration during Init. Import `lambda_afterwork` at the top level of your handler module so registration happens before the first invocation. If registration fails, the `RuntimeError` includes this guidance and preserves the original exception (`tests/unit/test_registration.py`).
 - Response streaming, SnapStart, and Lambda Managed Instances are **not measured by this project**. Opened AWS docs say response streaming is Node.js/custom-runtime only and Managed Instances cannot register for `INVOKE`; explicit errors are planned, not claimed. Do not assume support.
 
 ## Event-loop-bound clients
