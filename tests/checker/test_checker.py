@@ -43,6 +43,19 @@ def lambda_handler(event, context):
     return asyncio.run(run())
 """
 
+AW001_LOOP_TASK = """\
+import asyncio
+
+async def work():
+    return None
+
+async def lambda_handler(event, context):
+    loop = asyncio.get_running_loop()
+    task = loop.create_task(work())
+    await task
+    return {"ok": True}
+"""
+
 AW002_NEGATIVE = """\
 import threading
 from mangum import Mangum
@@ -193,6 +206,15 @@ def test_all_four_rules_positive() -> None:
 
 def test_aw001_negative() -> None:
     assert _codes(AW001_NEGATIVE) == []
+
+
+def test_aw001_flags_unawaited_loop_task() -> None:
+    source = AW001_LOOP_TASK.replace("    await task\n", "")
+    assert _codes(source) == ["AW001"]
+
+
+def test_aw001_accepts_awaited_loop_task() -> None:
+    assert _codes(AW001_LOOP_TASK) == []
 
 
 def test_aw001_observer_calls_are_not_findings() -> None:
